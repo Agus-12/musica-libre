@@ -14,3 +14,24 @@ test('tareas expresamente online terminan solo con video y sin pendiente', () =>
 test('sin metadata persistida no informa éxito aunque se haya guardado audio', () => {
   assert.equal(descargaTerminada({guardadoOffline:true,metadataGuardada:false}),false);
 });
+
+test('las fallidas normales se reintentan incluso sin candidatas de reparación, hasta el límite', () => {
+  const { reintentarDescargaNormal } = require('../app/utils/estado-descarga.cjs');
+  assert.deepEqual(reintentarDescargaNormal({status:'failed', intentos:2}), {status:'pending', intentos:3});
+  assert.deepEqual(reintentarDescargaNormal({status:'failed', intentos:4}), {status:'failed', intentos:4});
+  assert.deepEqual(reintentarDescargaNormal({status:'failed', repair:true}), {status:'failed', repair:true});
+  assert.deepEqual(reintentarDescargaNormal({status:'done'}), {status:'done'});
+});
+test('el motivo visible es acotado y distingue límite, sesión, preparación y guardado', () => {
+  const { motivoDescarga } = require('../app/utils/estado-descarga.cjs');
+  assert.match(motivoDescarga({metadataGuardada:true,limite:true}), /límite/);
+  assert.match(motivoDescarga({metadataGuardada:true,httpStatus:401}), /sesión/);
+  assert.match(motivoDescarga({metadataGuardada:true,pendiente:true}), /preparación/);
+  assert.match(motivoDescarga({metadataGuardada:true,audioUrl:'https://example.invalid/?token=secreto'}), /guardar/);
+  assert.doesNotMatch(motivoDescarga({metadataGuardada:true,audioUrl:'https://example.invalid/?token=secreto'}), /secreto|https/);
+});
+test('los errores antiguos no exponen URLs ni secretos en la interfaz', () => {
+  const { motivoVisible } = require('../app/utils/estado-descarga.cjs');
+  assert.equal(motivoVisible('falló https://example.invalid/?token=secreto'), 'No se pudo completar la descarga');
+  assert.equal(motivoVisible('No se pudo obtener un archivo de audio'), 'No se pudo obtener un archivo de audio');
+});

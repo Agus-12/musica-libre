@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState, useRef, createContext, useContext, useCallback } from "react";
-import { descargaTerminada } from "../utils/estado-descarga.cjs";
+import { descargaTerminada, reintentarDescargaNormal, motivoDescarga } from "../utils/estado-descarga.cjs";
 import { rechazadasDe } from "../utils/versionesRechazadas";
 import { guardarAudioConProgreso } from "../utils/guardarAudioConProgreso.cjs";
 
@@ -80,7 +80,12 @@ export function DownloadProvider({ children }) {
         candidatos.push({ key, e });
       }
     } catch { return; }
-    if (!candidatos.length) return;
+    if (!candidatos.length) {
+      // Las tareas normales también se deben reintentar si la biblioteca
+      // no tiene candidatas para auto-reparación.
+      setQueue(prev => prev.map(reintentarDescargaNormal));
+      return;
+    }
     setQueue(prev => {
       /* Limpieza + reintentos automáticos en cada ciclo:
          - reparaciones cuya canción YA tiene archivo → terminadas
@@ -98,8 +103,7 @@ export function DownloadProvider({ children }) {
         if (t.repair && t.status !== "done" && yaTieneAudio(t)) return { ...t, status: "done", savedAt: Date.now() };
         if (t.status !== "failed") return t;
         if (t.repair) return { ...t, status: "pending" };
-        if ((t.intentos || 0) < 4) return { ...t, status: "pending", intentos: (t.intentos || 0) + 1 };
-        return t;
+        return reintentarDescargaNormal(t);
       });
       const enCola = new Set(base.filter(t => t.status !== "done").map(t => t.key));
       const enColaNombre = new Set(base.filter(t => t.status !== "done")
@@ -153,8 +157,8 @@ export function DownloadProvider({ children }) {
     (async () => {
       try {
         await processOne(siguiente, queue, setQueue);
-      } catch (e) {
-        setQueue(prev => prev.map(t => t.id === siguiente.id ? { ...t, status: "failed", error: String(e.message || e).slice(0, 120) } : t));
+      } catch {
+        setQueue(prev => prev.map(t => t.id === siguiente.id ? { ...t, status: "failed", error: "No se pudo completar la descarga" } : t));
       } finally {
         activeRef.current = null;
         setRunning(false);
@@ -282,11 +286,13 @@ async function processOne(track, currentQueue, setQueue) {
      red marcaba la canción como fallida para siempre. */
   const MAX_REINTENTOS = track.online_only ? 2 : 12;
   let data = {};
+  let httpStatus = null;
   for (let intento = 0; intento < MAX_REINTENTOS; intento++) {
     try {
       const res = await fetch("/api/download-mp3?" + params.toString());
+      httpStatus = res.status;
       data = await res.json().catch(() => ({}));
-    } catch { data = { ...data, pendiente: true }; }
+    } catch { httpStatus = null; data = { ...data, pendiente: true }; }
     if (data.audio_url || !data.pendiente) break;
     if (data.video_id && !params.get("v")) params.set("v", data.video_id);
     await new Promise((r) => setTimeout(r, 10000));
@@ -447,7 +453,7 @@ async function processOne(track, currentQueue, setQueue) {
   setQueue(prev => prev.map(t => {
     if (t.id === track.id) {
       return { ...t, status: exito ? "done" : "failed",
-        error: exito ? undefined : (!metadataGuardada ? "No se pudo registrar en el dispositivo" : data.pendiente ? "La Mac aún está preparando; se reintentará" : "No se pudo guardar en este dispositivo; se reintentará"),
+        error: exito ? undefined : motivoDescarga({ metadataGuardada, pendiente: data.pendiente, limite: !track.online_only && !puedeGuardarOffline && Boolean(data.audio_url), audioUrl: data.audio_url, httpStatus }),
         savedAt: Date.now(), bytes: data.bytes || 0 };
     }
     if (guardadoOffline && exito && esMismaCancion(t)) {

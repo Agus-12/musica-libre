@@ -6,6 +6,7 @@ import { useDownloads } from "../components/DownloadManager";
 import Explorar from "../spotify/page";
 import FotoArtista from "../components/FotoArtista";
 import identidad from "../utils/identidad-version.cjs";
+import { motivoVisible } from "../utils/estado-descarga.cjs";
 import { buscarBiblioteca } from "../utils/buscarBiblioteca.cjs";
 import { buscarEnPlaylist } from "../utils/buscarPlaylist.cjs";
 import { crearBiblioteca, agruparBiblioteca } from "../utils/biblioteca.cjs";
@@ -2856,11 +2857,10 @@ export default function ProfilePage() {
                   <div style={{flex:1,minWidth:0}}>
                     <div style={{color:"var(--text2)",fontSize:"0.85em",fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{t.name}</div>
                     <div style={{color:"var(--text4)",fontSize:"0.72em",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{t.artist}</div>
+                    {t.status==="failed" && t.error && <div style={{color:"#ef4444",fontSize:"0.7em",marginTop:3}}>{motivoVisible(t.error)}</div>}
                   </div>
                   {t.status==="failed"
-                    ? (t.repair
-                        ? <span style={{color:"#eab308",fontSize:"0.68em",fontWeight:700,flexShrink:0}} title="La Mac aún la está bajando; se reintenta solo">esperando…</span>
-                        : <span style={{color:"#ef4444",fontSize:"0.68em",fontWeight:700,flexShrink:0}} title={t.error||""}>falló</span>)
+                    ? <span style={{color:"#ef4444",fontSize:"0.68em",fontWeight:700,flexShrink:0}}>falló</span>
                     : t.status==="downloading"
                       ? <span style={{color:"#eab308",fontSize:"0.68em",fontWeight:700,flexShrink:0,textAlign:"right"}}>{t.fase === "guardando" ? (Number.isFinite(t.progreso) ? `Guardando ${t.progreso}%` : "Guardando…") : "Preparando…"}</span>
                       : <span style={{color:"var(--text4)",fontSize:"0.68em",fontWeight:700,flexShrink:0}}>en cola</span>}
