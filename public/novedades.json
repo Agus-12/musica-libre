@@ -1,10 +1,13 @@
 {
-  "version": "25 de agosto, 2026 · v20",
-  "titulo": "Agregar AURA al inicio",
+  "version": "v21",
+  "titulo": "Novedades de AURA",
   "cambios": [
-    "Si abrís AURA en el navegador, te invita a ponerla en el inicio",
-    "En Android el botón abre el instalador del teléfono",
-    "En iPhone te muestra los 2 toques de Safari (Apple no deja más)",
-    "YouTube Music sigue sin preguntar versión"
+    "Toda mi música reúne favoritos y descargas, con álbumes, artistas, canciones, buscador y estadísticas.",
+    "Éxitos del momento incluye los Top 50 de México y global, con más canciones y carátulas.",
+    "Para ti se renueva según tus favoritos, descargas y escuchas.",
+    "No, otra busca una versión distinta sin borrar la anterior si no puede guardar una alternativa segura.",
+    "Las descargas tienen estados más claros y mejoras en los reintentos.",
+    "Mejoras para continuar la reproducción de canciones descargadas y aviso de Explorar en modo offline.",
+    "Una flecha en Mi música te lleva de regreso al inicio."
   ]
 }
