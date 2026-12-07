@@ -1,6 +1,11 @@
 "use client";
 import { useState } from "react";
 import { useUser } from "./UserContext";
+import { pistasParaPlaylist } from "../utils/albumPlaylist.cjs";
+
+function Ico({ d, size = 16 }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>;
+}
 
 export default function AddToPlaylistModal({ item, onClose }) {
   const { playlists, createPlaylist, addToPlaylist, loadPlaylists } = useUser();
@@ -11,48 +16,82 @@ export default function AddToPlaylistModal({ item, onClose }) {
   const [added, setAdded] = useState("");
   const [error, setError] = useState("");
 
-  async function handleAdd(playlistId, playlistName) {
-    setLoading(true); setError("");
-    const ok = await addToPlaylist(playlistId, item.item_type, item.item_id, item.name, item.artist, item.cover_url, item.source);
-    if (ok) {
-      setAdded(playlistName);
-      loadPlaylists();
-    } else {
-      setError("Error al agregar");
+  async function prepararAlbum() {
+    if (item.item_type !== "album") return null;
+    const source = item.source === "deezer" ? "deezer" : "itunes";
+    const action = source === "deezer" ? "album" : "lookup";
+    const url = `/api/music?action=${action}&id=${encodeURIComponent(item.item_id)}&source=${source}&v=4`;
+    const res = await fetch(url);
+    const album = await res.json();
+    if (!res.ok || album.error) throw new Error(album.error || "No se pudo consultar el álbum");
+    return pistasParaPlaylist(album, item);
+  }
+
+  async function agregar(playlistId, pistas) {
+    if (!pistas) {
+      const ok = await addToPlaylist(playlistId, item.item_type, item.item_id, item.name, item.artist, item.cover_url, item.source);
+      if (!ok) throw new Error("No se pudo agregar la canción. Inténtalo de nuevo.");
+      return 1;
     }
-    setLoading(false);
+    const res = await fetch("/api/playlists", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "add-items", playlist_id: playlistId, items: pistas, ordenar_items: true }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.agregados !== pistas.length) throw new Error(data.error || "No se pudieron agregar todas las canciones.");
+    return data.agregados;
+  }
+
+  async function handleAdd(playlistId, playlistName) {
+    if (loading) return;
+    setLoading(true); setError("");
+    try {
+      const pistas = await prepararAlbum();
+      const cantidad = await agregar(playlistId, pistas);
+      setAdded({ name: playlistName, cantidad, album: Boolean(pistas) });
+      await loadPlaylists();
+    } catch (e) { setError(e.message || "Error de conexión. Inténtalo de nuevo."); }
+    finally { setLoading(false); }
   }
 
   async function handleCreate() {
-    if (!newName.trim()) return;
+    if (!newName.trim() || loading) return;
     setLoading(true); setError("");
-    const pl = await createPlaylist(newName.trim(), newDesc.trim());
-    if (pl) {
-      const ok = await addToPlaylist(pl.id, item.item_type, item.item_id, item.name, item.artist, item.cover_url, item.source);
-      if (ok) {
-        setAdded(newName.trim());
-        loadPlaylists();
+    let pl = null;
+    try {
+      // Primero consultar el álbum: no crear una playlist vacía si falla la búsqueda.
+      const pistas = await prepararAlbum();
+      pl = await createPlaylist(newName.trim(), newDesc.trim());
+      if (!pl || String(pl.id).startsWith("temp-")) {
+        await loadPlaylists();
+        throw new Error("No se pudo crear la playlist. Revisa tu conexión.");
       }
-    } else {
-      setError("Error al crear playlist");
-    }
-    setLoading(false);
+      const cantidad = await agregar(pl.id, pistas);
+      setAdded({ name: pl.name, cantidad, album: Boolean(pistas) });
+      await loadPlaylists();
+    } catch (e) {
+      if (pl && !String(pl.id).startsWith("temp-")) {
+        await loadPlaylists();
+        setShowNew(false);
+        setError("La playlist se creó, pero no se agregaron las canciones. Selecciónala para reintentar.");
+      } else setError(e.message || "Error de conexión. Inténtalo de nuevo.");
+    } finally { setLoading(false); }
   }
 
   const IS = { padding: "10px 12px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--panel)", color: "var(--text-strong)", fontSize: "0.95em", outline: "none", width: "100%", boxSizing: "border-box" };
 
   return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.8)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000, padding: 20 }} onClick={onClose}>
+    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.8)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000, padding: 20 }} onClick={() => { if (!loading) onClose(); }}>
       <div style={{ background: "#0f0f1a", borderRadius: 16, padding: 25, maxWidth: 400, width: "100%", border: "1px solid var(--border)", position: "relative" }} onClick={e => e.stopPropagation()}>
         <h3 style={{ fontSize: "1.2em", marginBottom: 5 }}>Agregar a playlist</h3>
         <p style={{ color: "var(--text3)", fontSize: "0.85em", marginBottom: 15 }}>
-          {item.name} — {item.artist}
+          {item.name} — {item.artist}{item.item_type === "album" && <span> · Se agregarán sus canciones</span>}
         </p>
 
         {added ? (
           <div style={{ textAlign: "center", padding: 20 }}>
             <div style={{ fontSize: "2em", marginBottom: 10, color: "#22c55e", fontWeight: 800 }}>✓</div>
-            <p style={{ color: "#22c55e" }}>Agregado a &quot;{added}&quot;</p>
+            <p style={{ color: "#22c55e" }}>{added.album ? `${added.cantidad} canciones agregadas` : "Canción agregada"} a &quot;{added.name}&quot;</p>
             <button onClick={onClose} style={{ marginTop: 10, padding: "8px 16px", borderRadius: 8, border: "none", background: "var(--accent)", color: "#fff", cursor: "pointer" }}>OK</button>
           </div>
         ) : (
@@ -67,10 +106,12 @@ export default function AddToPlaylistModal({ item, onClose }) {
                 <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="Nombre de la playlist" style={{ ...IS, marginBottom: 8 }} />
                 <input value={newDesc} onChange={e => setNewDesc(e.target.value)} placeholder="Descripción (opcional)" style={IS} />
                 <button onClick={handleCreate} disabled={loading || !newName.trim()} style={{ marginTop: 8, width: "100%", padding: "8px", borderRadius: 8, border: "none", background: "#22c55e", color: "#fff", cursor: "pointer", fontWeight: 600 }}>
-                  {loading ? "⏳" : "Crear y agregar"}
+                  {loading ? "Agregando..." : "Crear y agregar"}
                 </button>
               </div>
             )}
+
+            {loading && <p role="status" style={{ color: "var(--text3)", fontSize: "0.8em", marginBottom: 8 }}>Agregando, espera un momento...</p>}
 
             {/* Existing playlists */}
             {playlists.length > 0 && (
@@ -82,7 +123,7 @@ export default function AddToPlaylistModal({ item, onClose }) {
                       {pl.cover_url ? (
                         <img src={pl.cover_url} style={{ width: 36, height: 36, borderRadius: 6, objectFit: "cover" }} />
                       ) : (
-                        <div style={{ width: 36, height: 36, borderRadius: 6, background: "var(--border)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "1.1em" }}>🎵</div>
+                        <div style={{ width: 36, height: 36, borderRadius: 6, background: "var(--border)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "1.1em" }}><Ico d={<><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></>} size={18} /></div>
                       )}
                       <div>
                         <div style={{ fontWeight: 600, fontSize: "0.9em" }}>{pl.name}</div>
@@ -98,7 +139,7 @@ export default function AddToPlaylistModal({ item, onClose }) {
           </>
         )}
 
-        <button onClick={onClose} style={{ position: "absolute", top: 12, right: 15, background: "none", border: "none", color: "var(--text5)", fontSize: "1.3em", cursor: "pointer" }}>✕</button>
+        <button onClick={onClose} disabled={loading} aria-label="Cerrar" style={{ position: "absolute", top: 12, right: 15, background: "none", border: "none", color: "var(--text5)", fontSize: "1.3em", cursor: "pointer" }}>✕</button>
       </div>
     </div>
   );

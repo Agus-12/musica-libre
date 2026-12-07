@@ -64,7 +64,8 @@ export async function POST(req) {
     if (!playlist_id || !Array.isArray(items) || !items.length) {
       return NextResponse.json({ error: "Faltan campos" }, { status: 400 });
     }
-    const filas = items.slice(0, 300).map(it => ({
+    const ahora = Date.now();
+    const filas = items.slice(0, 300).map((it, indice) => ({
       playlist_id,
       item_type: it.item_type || "track",
       item_id: String(it.item_id || ""),
@@ -73,6 +74,7 @@ export async function POST(req) {
       cover_url: it.cover_url || "",
       source: it.source || "deezer",
       extra_data: it.extra_data || {},
+      ...(body.ordenar_items ? { added_at: new Date(ahora + indice).toISOString() } : {}),
     })).filter(f => f.item_id && f.name);
     if (!filas.length) return NextResponse.json({ error: "Sin canciones válidas" }, { status: 400 });
 

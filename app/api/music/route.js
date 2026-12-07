@@ -346,8 +346,12 @@ async function manejarGET(req) {
           const data = await fetchJSON(DEEZER_BASE + "/album/" + id);
           let tracks = [];
           try {
-            const tracksData = await fetchJSON(DEEZER_BASE + "/album/" + id + "/tracks?limit=50");
-            tracks = tracksData.data || [];
+            // Pedir todas las páginas, no solo las primeras 50 pistas.
+            for (let index = 0; index < 1000; index += 100) {
+              const tracksData = await fetchJSON(DEEZER_BASE + "/album/" + encodeURIComponent(id) + "/tracks?limit=100&index=" + index);
+              tracks.push(...(tracksData.data || []));
+              if (!tracksData.next || !(tracksData.data || []).length) break;
+            }
           } catch {}
           return NextResponse.json(normalizeDeezerAlbumDetail(data, tracks));
         }
@@ -516,7 +520,7 @@ async function manejarGET(req) {
 
       if (action === "lookup") {
         if (!id) return NextResponse.json({ error: "Falta id" }, { status: 400 });
-        let data = await fetchJSON(ITUNES_BASE + "/lookup?id=" + id + "&entity=album,song");
+        let data = await fetchJSON(ITUNES_BASE + "/lookup?id=" + encodeURIComponent(id) + "&entity=song&limit=200");
         // Separate albums and songs
         let albums = (data.results || []).filter(r => r.collectionType || r.wrapperType === "collection");
         let songs = (data.results || []).filter(r => r.wrapperType === "track");
