@@ -108,6 +108,18 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  /* El panel administrativo contiene datos privados y puede tardar más de
+     cinco segundos. Nunca guardarlo en caché ni cortar su respuesta con el
+     timeout genérico; el cliente maneja su propio límite de espera. */
+  if (url.pathname.startsWith('/api/admin/')) {
+    event.respondWith((async () => {
+      if (await modoSinDatos()) return new Response(JSON.stringify({ error: 'Modo sin datos activo', offline: true }), { status: 503, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+      try { return await fetch(request, { cache: 'no-store' }); }
+      catch { return new Response(JSON.stringify({ error: 'Sin conexión', offline: true }), { status: 503, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } }); }
+    })());
+    return;
+  }
+
   // API requests
   if (url.pathname.startsWith('/api/')) {
     /* Top México maneja su propia copia con fecha en la pantalla. La red
