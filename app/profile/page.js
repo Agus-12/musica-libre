@@ -4,6 +4,7 @@ import { useUser } from "../components/UserContext";
 import { useToast } from "../components/ToastContext";
 import { useDownloads } from "../components/DownloadManager";
 import Explorar from "../spotify/page";
+import { buscarEnPlaylist } from "../utils/buscarPlaylist.cjs";
 import { aliasesDe, gruposAliasLocales, LIMITE_FREE, unicasOfflineLocales } from "../utils/offlineCupo";
 import { marcarRechazada, rechazadasDe, estaVerificadaLocal, marcarVerificadaLocal, listarVerificadasLocales } from "../utils/versionesRechazadas";
 
@@ -73,6 +74,7 @@ export default function ProfilePage() {
   const [favType, setFavType] = useState("album");
   const [selectedPlaylist, setSelectedPlaylist] = useState(null);
   const [playlistItems, setPlaylistItems] = useState([]);
+  const [busquedaPlaylist, setBusquedaPlaylist] = useState("");
   const [downloadingItems, setDownloadingItems] = useState({});
   const [preguntaVersion, setPreguntaVersion] = useState(null);
   const playingMetaRef = useRef({});
@@ -973,10 +975,43 @@ export default function ProfilePage() {
     startTrack(pista);
   }
 
+  function reproducirPlaylistCompleta() {
+    // La búsqueda filtra la pantalla, no cambia la cola de la playlist.
+    const pistas = playlistItems.filter(i => i.item_type === "track").map(itemAPista).filter(Boolean);
+    if (!pistas.length) {
+      toast.warning("No hay canciones disponibles para reproducir. Prueba descargar la playlist.", 3500);
+      return;
+    }
+    const primera = shuffle ? pistas[Math.floor(Math.random() * pistas.length)] : pistas[0];
+    contextoPlaylistRef.current = pistas;
+    liveRef.current = { ...liveRef.current, list: pistas, playingKey: primera.key, shuffle, repeat };
+    if (shuffle) regenerarOrdenAleatorio(primera.key);
+    startTrack(primera);
+    if (pistas.length < playlistItems.filter(i => i.item_type === "track").length)
+      toast.info("Se reproducirán las canciones disponibles de esta playlist.", 3500);
+  }
+
+  function alternarAleatorioPlaylist() {
+    const nuevo = !shuffle;
+    setShuffle(nuevo);
+    liveRef.current = { ...liveRef.current, shuffle: nuevo };
+    if (nuevo) regenerarOrdenAleatorio(liveRef.current.playingKey);
+    toast.info(nuevo ? "Aleatorio activado" : "Aleatorio desactivado", 2000);
+  }
+
+  function alternarRepeticionPlaylist() {
+    const nuevo = repeat === "off" ? "all" : repeat === "all" ? "one" : "off";
+    setRepeat(nuevo);
+    liveRef.current = { ...liveRef.current, repeat: nuevo };
+    toast.info(nuevo === "off" ? "Repetir desactivado" : nuevo === "all" ? "Repetir toda la playlist" : "Repetir esta canción", 2000);
+  }
+
+  const itemsPlaylistVisibles = useMemo(() => buscarEnPlaylist(playlistItems, busquedaPlaylist), [playlistItems, busquedaPlaylist]);
+
   /* Filas de la playlist memoizadas: solo se recalculan si cambia la
      playlist, las descargas o la canción sonando — NO con cada tic de
      la barrita de progreso (eso hacía parpadear las carátulas). */
-  const filasPlaylist = useMemo(() => playlistItems.map(item => {
+  const filasPlaylist = useMemo(() => itemsPlaylistVisibles.map(item => {
     const esTrack = item.item_type === "track";
     const mp3 = esTrack ? mp3DeItem(item) : null;
     const enCola = esTrack && !mp3 && queue.some(q => String(q.key) === String(item.item_id) && q.status !== "done" && q.status !== "failed");
@@ -1002,7 +1037,7 @@ export default function ProfilePage() {
         </button>
       </div>
     );
-  }), [playlistItems, mp3sPlaylist, queue, playingKey, isPlaying]);   // eslint-disable-line
+  }), [itemsPlaylistVisibles, mp3sPlaylist, queue, playingKey, isPlaying]);   // eslint-disable-line
 
   /* ── Importar una playlist externa por URL (Spotify / Deezer) ── */
   const [importUrl, setImportUrl] = useState("");
@@ -1580,7 +1615,10 @@ export default function ProfilePage() {
       }
     }
     if (liveRef.current.shuffle) {
-      if (lista.length === 1) return lista[0];
+      if (lista.length === 1) {
+        if (contextoPlaylistRef.current && dir === 1 && liveRef.current.repeat !== "all") return null;
+        return lista[0];
+      }
       /* Anterior en aleatorio: volvemos por el historial real */
       if (dir === -1) {
         const h = historialRef.current;
@@ -1592,6 +1630,8 @@ export default function ProfilePage() {
       }
       /* Siguiente: consumimos el orden PRE-GENERADO (una permutación:
          no repite hasta agotar todas) — y es lo que muestra la cola. */
+      // En una playlist, aleatorio sin repetir termina al agotar la cola.
+      if (contextoPlaylistRef.current && !ordenAleatorioRef.current.length && liveRef.current.repeat !== "all") return null;
       let intentos = 0;
       while (intentos < 3) {
         if (!ordenAleatorioRef.current.length) { regenerarOrdenAleatorio(actual); intentos++; }
@@ -2149,7 +2189,7 @@ export default function ProfilePage() {
   if(loading) return <div style={{textAlign:"center",padding:60,color:"var(--accent)"}}>Cargando...</div>;
 
   const filteredFavs = favorites.filter(f=>f.item_type===favType);
-  async function openPlaylist(pl){setSelectedPlaylist(pl);const r=await fetch("/api/playlists?id="+pl.id);const d=await r.json();setPlaylistItems(d.items||[]);}
+  async function openPlaylist(pl){if(selectedPlaylist?.id!==pl.id){setBusquedaPlaylist("");setPlaylistItems([]);}setSelectedPlaylist(pl);const r=await fetch("/api/playlists?id="+encodeURIComponent(pl.id));const d=await r.json();setPlaylistItems(d.items||[]);}
   async function deletePlaylist(id){if(!confirm("Borrar esta playlist?"))return;await fetch("/api/playlists",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({playlist_id:id})});loadPlaylists();if(selectedPlaylist?.id===id)setSelectedPlaylist(null);}
   async function removePlaylistItem(iid){await fetch("/api/playlists",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"remove-item",item_id:iid})});if(selectedPlaylist)openPlaylist(selectedPlaylist);}
 
@@ -2969,7 +3009,21 @@ export default function ProfilePage() {
               <Ico d={<><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></>} size={14} stroke="var(--accent)"/> Enviar a un amigo
             </button>
           </div>
-          {playlistItems.length===0 ? <p style={{textAlign:"center",color:"var(--text5)",padding:20}}>Playlist vacia</p> : (
+          <div style={{display:"flex",flexDirection:"column",gap:8,marginBottom:12}}>
+            <div style={{position:"relative",width:"100%"}}>
+              <span style={{position:"absolute",left:12,top:"50%",transform:"translateY(-50%)",display:"flex",pointerEvents:"none"}}>
+                <Ico d={<><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></>} size={15} stroke="var(--text4)"/>
+              </span>
+              <input value={busquedaPlaylist} onChange={e=>setBusquedaPlaylist(e.target.value)} aria-label="Buscar en esta playlist" placeholder="Buscar en esta playlist..." style={{width:"100%",boxSizing:"border-box",padding:"11px 36px",borderRadius:10,border:"1px solid var(--border)",background:"var(--panel2)",color:"var(--text)",fontSize:"0.9em",outline:"none"}}/>
+              {busquedaPlaylist && <button onClick={()=>setBusquedaPlaylist("")} aria-label="Limpiar búsqueda" style={{position:"absolute",right:8,top:"50%",transform:"translateY(-50%)",background:"none",border:"none",cursor:"pointer",padding:4,display:"flex"}}><Ico d={<><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></>} size={14} stroke="var(--text4)"/></button>}
+            </div>
+            <div style={{display:"flex",gap:8,alignItems:"center"}}>
+              <button onClick={reproducirPlaylistCompleta} disabled={!playlistItems.some(i=>i.item_type==="track")} title="Reproducir la playlist completa" style={{flex:1,minWidth:0,display:"flex",alignItems:"center",justifyContent:"center",gap:7,padding:"11px 16px",borderRadius:10,border:"none",cursor:"pointer",background:"linear-gradient(135deg,#22c55e,#16a34a)",color:"#fff",fontWeight:700,fontSize:"0.85em"}}><IcoPlay size={14}/> Reproducir</button>
+              <button onClick={alternarAleatorioPlaylist} title={shuffle?"Desactivar aleatorio":"Activar aleatorio"} aria-label={shuffle?"Desactivar aleatorio":"Activar aleatorio"} aria-pressed={shuffle} style={{display:"flex",alignItems:"center",justifyContent:"center",width:42,height:42,flexShrink:0,borderRadius:10,cursor:"pointer",background:shuffle?"rgba(34,197,94,0.16)":"var(--panel2)",border:shuffle?"1px solid rgba(34,197,94,0.5)":"1px solid var(--border)"}}><Ico d={<><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></>} size={17} stroke={shuffle?"#22c55e":"#777"}/></button>
+              <button onClick={alternarRepeticionPlaylist} title={repeat==="off"?"Repetir desactivado":repeat==="all"?"Repetir toda la playlist":"Repetir esta canción"} aria-label={repeat==="off"?"Repetir desactivado":repeat==="all"?"Repetir toda la playlist":"Repetir esta canción"} style={{position:"relative",display:"flex",alignItems:"center",justifyContent:"center",width:42,height:42,flexShrink:0,borderRadius:10,cursor:"pointer",background:repeat!=="off"?"rgba(34,197,94,0.16)":"var(--panel2)",border:repeat!=="off"?"1px solid rgba(34,197,94,0.5)":"1px solid var(--border)"}}><Ico d={<><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></>} size={17} stroke={repeat!=="off"?"#22c55e":"#777"}/>{repeat==="one" && <span style={{position:"absolute",bottom:4,right:5,fontSize:"0.55em",fontWeight:800,color:"#22c55e"}}>1</span>}</button>
+            </div>
+          </div>
+          {playlistItems.length===0 ? <p style={{textAlign:"center",color:"var(--text5)",padding:20}}>Playlist vacía</p> : itemsPlaylistVisibles.length===0 ? <p style={{textAlign:"center",color:"var(--text5)",padding:20}}>No se encontraron canciones en esta playlist.</p> : (
             <div style={{background:"var(--panel)",borderRadius:10,border:"1px solid var(--border)",overflow:"hidden"}}>
               {filasPlaylist}
             </div>
