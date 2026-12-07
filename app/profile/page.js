@@ -8,6 +8,7 @@ import FotoArtista from "../components/FotoArtista";
 import identidad from "../utils/identidad-version.cjs";
 import { motivoVisible } from "../utils/estado-descarga.cjs";
 import { crearControlFinAudio } from "../utils/fin-audio.cjs";
+import { subirAlInicio } from "../utils/subir-arriba.cjs";
 import { buscarBiblioteca } from "../utils/buscarBiblioteca.cjs";
 import { buscarEnPlaylist } from "../utils/buscarPlaylist.cjs";
 import { crearBiblioteca, agruparBiblioteca } from "../utils/biblioteca.cjs";
@@ -2807,7 +2808,14 @@ export default function ProfilePage() {
         <>
           <h1 style={{fontSize:"1.25em",fontWeight:800,marginBottom:14,color:"var(--text-strong)"}}>Mi música</h1>
           <div ref={barraMusicaRef} style={{marginBottom:20}}>{botonesMusica()}</div>
-          {barraMusicaFija && <div style={{position:"fixed",top:barraMusicaTop,left:0,right:0,zIndex:90,background:"var(--bg)",borderBottom:"1px solid var(--border)",boxShadow:"0 5px 12px rgba(0,0,0,.15)"}}><div style={{maxWidth:900,margin:"0 auto",padding:"8px 20px",boxSizing:"border-box"}}>{botonesMusica()}</div></div>}
+          {barraMusicaFija && <div style={{position:"fixed",top:barraMusicaTop,left:0,right:0,zIndex:90,background:"var(--bg)",borderBottom:"1px solid var(--border)",boxShadow:"0 5px 12px rgba(0,0,0,.15)"}}>
+            <div style={{maxWidth:900,margin:"0 auto",padding:"8px 20px",boxSizing:"border-box",display:"flex",alignItems:"center",gap:8}}>
+              <div style={{flex:1,minWidth:0}}>{botonesMusica()}</div>
+              <button type="button" aria-label="Subir al inicio de Mi música" title="Subir al inicio" onClick={()=>subirAlInicio(window)} style={{width:40,height:40,flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",borderRadius:10,border:"1px solid var(--border)",background:"var(--panel)",color:"var(--text2)",cursor:"pointer"}}>
+                <Ico d={<><line x1="12" y1="19" x2="12" y2="5"/><polyline points="6 11 12 5 18 11"/></>} size={20} stroke="currentColor" sw={2}/>
+              </button>
+            </div>
+          </div>}
         </>
       )}
       {vista === "playlists" && (
