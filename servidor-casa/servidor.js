@@ -137,7 +137,13 @@ const log = (...a) => console.log(new Date().toTimeString().slice(0, 8), ...a);
 function correr(cmd, args, timeout = 120000) {
   return new Promise((resolve, reject) => {
     execFile(cmd, args, { timeout, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
-      if (err) return reject(new Error((stderr || err.message || "").slice(0, 400)));
+      if (err) {
+        const fallo = new Error((stderr || err.message || "").slice(0, 400));
+        fallo.code = err.code;
+        fallo.signal = err.signal;
+        fallo.killed = Boolean(err.killed);
+        return reject(fallo);
+      }
       resolve(String(stdout).trim());
     });
   });
@@ -387,6 +393,7 @@ const fallosRecientes = new Map();
 // Cache del chequeo de yt-dlp para que /salud responda al instante.
 let ytdlpCache = { ts: 0, ok: false, version: null };
 let ytdlpUltimaBuena = null;   // última versión que SÍ respondió
+let ytdlpDiagnostico = null;   // solo códigos, nunca stderr ni variables de entorno
 
 function enlazarAlias(archivo, alias) {
   if (!archivo || !alias) return;
@@ -779,8 +786,13 @@ const servidor = http.createServer(async (req, res) => {
       try {
         const v = await correr("yt-dlp", ["--version"], 8000);
         ytdlpUltimaBuena = v;
+        ytdlpDiagnostico = null;
         ytdlpCache = { ts: Date.now(), ok: true, version: v };
-      } catch {
+      } catch (e) {
+        const codigo = typeof e.code === "number" ? e.code :
+          (typeof e.code === "string" && /^E[A-Z0-9_]{1,30}$/.test(e.code) ? e.code : null);
+        const senal = typeof e.signal === "string" && /^SIG[A-Z0-9]{1,12}$/.test(e.signal) ? e.signal : null;
+        ytdlpDiagnostico = { codigo, senal, tiempo_agotado: Boolean(e.killed) };
         /* ¿Falló el chequeo pero ANTES sí funcionaba? La Mac solo está
            ocupada: seguimos reportando la última versión buena. Solo
            decimos false si yt-dlp NUNCA ha respondido desde el arranque. */
@@ -800,7 +812,8 @@ const servidor = http.createServer(async (req, res) => {
       } catch {}
     }
     return json(res, 200, {
-      ok: true, ytdlp, version, servidor: "2026-08-24a", carpeta: carpetaActiva(),
+      ok: true, ytdlp, version, ytdlp_diagnostico: ytdlpDiagnostico,
+      servidor: "2026-08-24a", carpeta: carpetaActiva(),
       carpeta_principal: CARPETA_PRINCIPAL,
       carpeta_respaldo: CARPETA_RESPALDO || null,
       modo: discoDisponible() ? "externo" : "respaldo",
