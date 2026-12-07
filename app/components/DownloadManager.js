@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState, useRef, createContext, useContext, useCallback } from "react";
+import { descargaTerminada } from "../utils/estado-descarga.cjs";
 import { rechazadasDe } from "../utils/versionesRechazadas";
 import { guardarAudioConProgreso } from "../utils/guardarAudioConProgreso.cjs";
 
@@ -376,6 +377,7 @@ async function processOne(track, currentQueue, setQueue) {
     } catch {}
   }
 
+  let metadataGuardada = false;
   try {
     const saved = JSON.parse(localStorage.getItem("ml_mp3") || "{}");
     /* No pisamos datos buenos que ya existieran (carátula, nombre real,
@@ -413,13 +415,20 @@ async function processOne(track, currentQueue, setQueue) {
     saved[sq] = entry;
     if (track.key) saved[String(track.key)] = entry;
     localStorage.setItem("ml_mp3", JSON.stringify(saved));
+    metadataGuardada = true;
   } catch {}
 
   /* Una reparación solo "termina" si consiguió el archivo; si no, queda
      como fallida y se vuelve a intentar en la próxima apertura o ciclo.
      Si SÍ conseguimos el archivo, también damos por terminados los
      items duplicados de la misma canción (adiós "esperando…" eternos). */
-  const exito = guardadoOffline || !track.repair;
+  const exito = descargaTerminada({
+    guardadoOffline,
+    metadataGuardada,
+    onlineOnly: track.online_only,
+    videoId: data.video_id,
+    pendiente: data.pendiente,
+  });
   if (!exito) {
     /* Contamos los intentos fallidos: tras 5, la auto-reparación deja
        de insistir con esa canción (hay canciones que simplemente no
@@ -438,31 +447,34 @@ async function processOne(track, currentQueue, setQueue) {
   setQueue(prev => prev.map(t => {
     if (t.id === track.id) {
       return { ...t, status: exito ? "done" : "failed",
-        error: exito ? undefined : "la Mac aún la está bajando; se reintenta solo",
+        error: exito ? undefined : (!metadataGuardada ? "No se pudo registrar en el dispositivo" : data.pendiente ? "La Mac aún está preparando; se reintentará" : "No se pudo guardar en este dispositivo; se reintentará"),
         savedAt: Date.now(), bytes: data.bytes || 0 };
     }
-    if (guardadoOffline && esMismaCancion(t)) {
+    if (guardadoOffline && exito && esMismaCancion(t)) {
       return { ...t, status: "done", savedAt: Date.now() };
     }
     return t;
   }));
 
   if (track.repair) {
-    if (guardadoOffline) {
+    if (guardadoOffline && exito) {
       notifyBrowser("Ahora disponible sin internet", `${track.name} — ${track.artist}`, track.cover);
     }
     return;   // sin notificación de "álbum listo" para reparaciones
   }
 
+  if (!exito) return;
   notifyBrowser(
-    guardadoOffline ? "Guardada sin internet" : "Guardada",
+    guardadoOffline ? "Guardada sin internet" : "Disponible en línea",
     `${track.name} — ${track.artist}`,
     track.cover
   );
 
-  const restantes = currentQueue.filter(t => t.id !== track.id && t.status === "pending").length;
-  if (restantes === 0) {
-    notifyBrowser("Álbum listo", `Todas las canciones de "${track.artist}" están guardadas`, track.cover);
+  // No afirmar que todo está guardado si queda alguna tarea pendiente,
+  // fallida o marcada como solo online.
+  const otras = currentQueue.filter(t => t.id !== track.id);
+  if (guardadoOffline && otras.length && otras.every(t => t.status === "done" && !t.online_only)) {
+    notifyBrowser("Descargas listas", "Las canciones de la cola están guardadas sin internet", track.cover);
   }
 }
 
