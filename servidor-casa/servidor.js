@@ -114,6 +114,10 @@ function sincronizarRespaldo() {
           fs.copyFileSync(origen, tmp);
           if (fs.statSync(tmp).size === so.size) {
             fs.renameSync(tmp, destino);
+            // La identidad acompaña solo al archivo copiado, nunca a uno distinto.
+            if (fs.existsSync(origen + ".aura-video.json")) {
+              try { fs.copyFileSync(origen + ".aura-video.json", destino + ".aura-video.json"); fs.unlinkSync(origen + ".aura-video.json"); } catch {}
+            }
             fs.unlinkSync(origen);
             log("sincronizado al disco externo:", f);
           } else { try { fs.unlinkSync(tmp); } catch {} }
@@ -491,22 +495,38 @@ async function buscarEnDisco(videoId, query, dur = 0, ban = new Set()) {
   return null;
 }
 
-async function obtenerAudio({ videoId, query, dur = 0, excluir = [] }) {
+// Para archivos nuevos guardamos qué video produjo realmente el audio.
+// Los archivos viejos sin registro se tratan como identidad desconocida.
+function guardarIdentidad(archivo, vid) {
+  if (!archivo || !/^[\w-]{11}$/.test(vid || "")) return;
+  try { fs.writeFileSync(archivo + ".aura-video.json", JSON.stringify({ video_id: vid })); } catch {}
+}
+function leerIdentidad(archivo) {
+  try { const id = JSON.parse(fs.readFileSync(archivo + ".aura-video.json", "utf8")).video_id; return /^[\w-]{11}$/.test(id || "") ? id : ""; } catch { return ""; }
+}
+
+async function obtenerAudio({ videoId, query, dur = 0, excluir = [], exacto = false }) {
   const ban = new Set([...(excluir || []), ...rechazosDe(query)]);
   if (videoId && ban.has(videoId)) videoId = "";
   const clave = videoId || query;
-  const id = idSeguro(clave);
-  const ver = verificadaDe(query);
-  if (ver && ver.videoId) {
+  const id = idSeguro(exacto ? `exacto-v1:${videoId}` : clave);
+  if (exacto && !videoId) throw new Error("falta una versión distinta identificada");
+  if (exacto) {
+    const archivo = await sanearArchivo(buscarExistente(id));
+    if (archivo && leerIdentidad(archivo) === videoId) return { archivo, id, video_id: videoId, identidad_confirmada: true };
+    if (archivo) throw new Error("no se puede confirmar la identidad del archivo existente");
+  }
+  const ver = exacto ? null : verificadaDe(query);
+  if (ver && ver.videoId && !ban.has(ver.videoId)) {
     const pth = buscarExistente(ver.id || idSeguro(ver.videoId)) || buscarExistente(idSeguro(ver.videoId));
-    if (pth) { log("cache HIT verificada:", query); return { archivo: pth, id: ver.id || idSeguro(ver.videoId) }; }
+    if (pth) { log("cache HIT verificada:", query); return { archivo: pth, id: path.basename(pth, path.extname(pth)), video_id: leerIdentidad(pth), identidad_confirmada: Boolean(leerIdentidad(pth)) }; }
   }
 
-  const yaDisco = await buscarEnDisco(videoId, query, dur, ban);
+  const yaDisco = exacto ? null : await buscarEnDisco(videoId, query, dur, ban);
   if (yaDisco) {
     enlazarAlias(yaDisco.archivo, query);
     log("cache HIT:", query || videoId);
-    return yaDisco;
+    return { ...yaDisco, video_id: leerIdentidad(yaDisco.archivo), identidad_confirmada: Boolean(leerIdentidad(yaDisco.archivo)) };
   }
 
   if (enProceso.has(id)) return enProceso.get(id);
@@ -522,7 +542,7 @@ async function obtenerAudio({ videoId, query, dur = 0, excluir = [] }) {
     /* YT Music PRIMERO (la versión de álbum). El video_id que manda
        el teléfono puede ser un nightcore/sped-up: va al final. */
     let candidatos = [];
-    if (query) {
+    if (query && !exacto) {
       const ytm = await buscarYTMusic(query, dur);
       const extra = await buscarCandidatos(query, 5, dur);
       for (const c of [...ytm, ...extra]) if (!candidatos.includes(c)) candidatos.push(c);
@@ -597,8 +617,9 @@ async function obtenerAudio({ videoId, query, dur = 0, excluir = [] }) {
                 (fs.statSync(archivo).size / 1048576).toFixed(1) + " MB",
                 `(${vid} via ${est.nombre})`);
             fallosSeguidos = 0;
+            guardarIdentidad(archivo, vid);
             limpiarSiHaceFalta();
-            return { archivo, id };
+            return { archivo, id, video_id: vid, identidad_confirmada: true };
           }
           ultimoError = new Error("rechazado por el filtro de duración (o sin archivo)");
           saltarVideo = true;   // este video no cumple; probamos otro
@@ -638,7 +659,7 @@ async function obtenerAudio({ videoId, query, dur = 0, excluir = [] }) {
        lo que sea), probamos la misma búsqueda en SoundCloud, que
        no tiene el check de bots de YouTube. Mejor una copia de
        SoundCloud que ninguna. */
-    if (query) {
+    if (query && !exacto) {
       try {
         log("YouTube agotado; probando SoundCloud:", query);
         await correr("yt-dlp", [
@@ -810,6 +831,8 @@ const servidor = http.createServer(async (req, res) => {
     const excluir = [...parseExcluir(url.searchParams.get("excluir")), ...rechazosDe(query)];
     // Duración real de la canción (iTunes), para filtrar versiones dobles.
     const dur = Math.max(0, Number(url.searchParams.get("dur")) || 0);
+    const exacto = url.searchParams.get("exacto") === "1";
+    if (exacto && (!/^[\w-]{11}$/.test(videoId) || excluir.includes(videoId))) return json(res, 400, { error: "versión no válida o rechazada" });
     if (!videoId && !query) return json(res, 400, { error: "falta v o q" });
 
     /* ¿Cuánto esperamos con el request abierto? Si la descarga no
@@ -823,9 +846,9 @@ const servidor = http.createServer(async (req, res) => {
     const espera = Math.max(0, Math.min(Number(url.searchParams.get("espera") ?? 20), 75)) * 1000;
 
     const clave = videoId || query;
-    const id = idSeguro(clave);
+    const id = idSeguro(exacto ? `exacto-v1:${videoId}` : clave);
 
-    const responderListo = (archivo, idArchivo) => {
+    const responderListo = (archivo, idArchivo, realVideoId = "", confirmada = false) => {
       const ext = path.extname(archivo);
       const qs = TOKEN ? `?token=${encodeURIComponent(TOKEN)}` : "";
       return json(res, 200, {
@@ -833,24 +856,28 @@ const servidor = http.createServer(async (req, res) => {
         audio_path: `/audio/${idArchivo}${ext}${qs}`,
         bytes: fs.statSync(archivo).size,
         tipo: MIME[ext] || "audio/mp4",
+        video_id: realVideoId || null,
+        identidad_confirmada: Boolean(confirmada && realVideoId),
       });
     };
 
-    const ver = verificadaDe(query);
-    if (ver && ver.videoId) {
+    const ver = exacto ? null : verificadaDe(query);
+    if (ver && ver.videoId && !excluir.includes(ver.videoId)) {
       const pth = buscarExistente(ver.id || idSeguro(ver.videoId)) || buscarExistente(idSeguro(ver.videoId)) || buscarExistente(idSeguro(query));
       if (pth) {
         enlazarAlias(pth, query);
-        return responderListo(pth, ver.id || idSeguro(ver.videoId));
+        const real = leerIdentidad(pth);
+        return responderListo(pth, path.basename(pth, path.extname(pth)), real, Boolean(real));
       }
     }
 
     // Busca por id, por nombre de canción y por ids de YT Music:
     // si Aura Libre ya la bajó, reutilizamos ESA copia (no un nightcore).
-    const ya = await buscarEnDisco(videoId, query, dur, new Set(excluir));
+    const ya = exacto ? null : await buscarEnDisco(videoId, query, dur, new Set(excluir));
     if (ya) {
       enlazarAlias(ya.archivo, query);
-      return responderListo(ya.archivo, ya.id);
+      const real = leerIdentidad(ya.archivo);
+      return responderListo(ya.archivo, ya.id, real, Boolean(real));
     }
 
     // ¿Falló hace poco? Devolvemos el motivo sin reintentar.
@@ -863,7 +890,7 @@ const servidor = http.createServer(async (req, res) => {
     fallosRecientes.delete(id);
 
     // Lanzamos la descarga (o nos sumamos a la que ya está en curso).
-    const tarea = obtenerAudio({ videoId, query, dur, excluir });
+    const tarea = obtenerAudio({ videoId, query, dur, excluir, exacto });
     tarea.catch((e) => {
       fallosRecientes.set(id, { ts: Date.now(), detalle: String(e.message || e).slice(0, 300) });
     });
@@ -873,7 +900,7 @@ const servidor = http.createServer(async (req, res) => {
       dormir(espera).then(() => null),
     ]);
 
-    if (resultado && resultado.r) return responderListo(resultado.r.archivo, resultado.r.id || id);
+    if (resultado && resultado.r) return responderListo(resultado.r.archivo, resultado.r.id || id, resultado.r.video_id, resultado.r.identidad_confirmada);
     if (resultado && resultado.e) {
       log("ERROR resolviendo", clave, "→", resultado.e.message);
       return json(res, 502, { error: "no se pudo bajar", detalle: String(resultado.e.message || "").slice(0, 300) });

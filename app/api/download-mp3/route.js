@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/app/utils/supabase/server";
 import { execFile } from "child_process";
+import identidad from "@/app/utils/identidad-version.cjs";
 import { baseMac } from "@/app/utils/servidorCasa";
 import { promisify } from "util";
 
@@ -119,7 +120,7 @@ async function servidorCaseroVivo(base) {
   }
 }
 
-async function pedirAlServidorCasero({ videoId, query, dur, excluir }) {
+async function pedirAlServidorCasero({ videoId, query, dur, excluir, exacto = false }) {
   /* URL dinámica: si el túnel se reinició, la Mac ya publicó la nueva */
   const base = await baseMac();
   if (!base) { ultimoMotivoCasa = "MUSICA_SERVER vacía"; return null; }
@@ -138,6 +139,7 @@ async function pedirAlServidorCasero({ videoId, query, dur, excluir }) {
      minutos de silencio al final. */
   if (dur && dur > 0) p.set("dur", String(Math.round(dur)));
   if (excluir && excluir.length) p.set("excluir", excluir.filter(Boolean).join(","));
+  if (exacto) p.set("exacto", "1");
   if (!videoId && !query) return null;
   if (token) p.set("token", token);
   // La Mac espera como mucho 20 s con el request abierto; si la descarga
@@ -175,8 +177,13 @@ async function pedirAlServidorCasero({ videoId, query, dur, excluir }) {
       ultimoMotivoCasa = "no pudo bajar: " + String(data.detalle || data.error || "?").slice(0, 80);
       return null;
     }
+    if (exacto && !identidad.aceptableComoAlternativa(videoId, excluir, data)) {
+      ultimoMotivoCasa = "La Mac necesita actualizarse para confirmar una versión distinta";
+      return { identidadNoConfirmada: true };
+    }
     ultimoMotivoCasa = null;
-    return { url: base + data.audio_path, bytes: data.bytes || 0 };
+    return { url: base + data.audio_path, bytes: data.bytes || 0, video_id: data.video_id || "", identidad_confirmada: data.identidad_confirmada === true };
+
   } catch (e) {
     // La Mac está apagada, sin internet o tardó demasiado.
     // No es fatal: seguimos con el iframe de YouTube.
@@ -351,7 +358,8 @@ export async function GET(req) {
         method: "aaplmusicdownloader",
         download_url: "https://aaplmusicdownloader.com/",
         apple_url: appleUrl,
-        video_id: video?.videoId || null,
+        video_id: casero?.identidad_confirmada ? casero.video_id : (video?.videoId || null),
+        audio_video_id: casero?.identidad_confirmada ? casero.video_id : "",
         video_title: video?.title || null,
         audio_url: audioUrl,                 // null si no se pudo
         offline: Boolean(audioUrl),          // ¿se puede guardar de verdad?
@@ -400,6 +408,7 @@ export async function GET(req) {
         /* ↑ Si yt-search truena (YouTube bloquea las IPs de Vercel cada
            tanto), NO tiramos error: seguimos con video=null y la Mac
            busca por su cuenta (su IP de casa no está bloqueada). */
+    if (!video && excluir.length) return NextResponse.json({ error: "No encontré otra versión distinta. Tu descarga anterior sigue guardada." }, { status: 404 });
     if (!video) {
       /* La búsqueda estricta no encontró nada en YouTube. NO nos rendimos
          todavía: la Mac busca por su cuenta (YouTube con sus propios
@@ -408,6 +417,7 @@ export async function GET(req) {
       const casero = await pedirAlServidorCasero({
         query: searchQuery,
         dur: p.get("expected_duration") ? Number(p.get("expected_duration")) : 0,
+        excluir,
       });
       if (casero && casero.url) {
         return NextResponse.json({
@@ -417,7 +427,8 @@ export async function GET(req) {
           offline: true,
           pendiente: false,
           fuente: "casa",
-          video_id: null,
+          video_id: casero.identidad_confirmada ? casero.video_id : null,
+          audio_video_id: casero.identidad_confirmada ? casero.video_id : "",
           title: searchQuery,
           query: searchQuery,
           note: "Conseguida por la Mac (búsqueda propia / SoundCloud)",
@@ -456,15 +467,18 @@ export async function GET(req) {
       query: searchQuery,
       dur: p.get("expected_duration") ? Number(p.get("expected_duration")) : 0,
       excluir,
+      exacto: excluir.length > 0,
     });
+    if (casero?.identidadNoConfirmada) return NextResponse.json({ error: "La Mac necesita actualizarse para confirmar una versión distinta. Tu descarga anterior sigue guardada." }, { status: 503 });
     const pendiente = Boolean(casero && casero.pendiente);
     if (casero && casero.url) { audioUrl = casero.url; fuente = "casa"; }
 
-    if (!audioUrl) {
+    if (!audioUrl && !excluir.length) {
       audioUrl = await obtenerAudioUrl(video.url);
       if (audioUrl) fuente = "local";
     }
 
+    if (excluir.length && !audioUrl && !pendiente) return NextResponse.json({ error: "No se pudo conseguir otra versión. Tu descarga anterior sigue guardada." }, { status: 503 });
     return NextResponse.json({
       success: true,
       method: audioUrl ? "audio" : "youtube",
@@ -472,7 +486,8 @@ export async function GET(req) {
       offline: Boolean(audioUrl),
       pendiente,                           // true = la Mac sigue bajando; reintentá
       fuente,                              // "casa" | "local" | null
-      video_id: video.videoId,
+      video_id: casero?.identidad_confirmada ? casero.video_id : video.videoId,
+      audio_video_id: casero?.identidad_confirmada ? casero.video_id : (fuente === "local" ? video.videoId : ""),
       video_url: video.url,
       title: video.title,
       duration: video.duration?.seconds || 0,

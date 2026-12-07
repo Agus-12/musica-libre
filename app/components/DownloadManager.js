@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState, useRef, createContext, useContext, useCallback } from "react";
+import { rechazadasDe } from "../utils/versionesRechazadas";
 import { guardarAudioConProgreso } from "../utils/guardarAudioConProgreso.cjs";
 
 const STORAGE_KEY = "aura_dl_queue_v1";
@@ -249,7 +250,9 @@ async function processOne(track, currentQueue, setQueue) {
     const s = JSON.parse(localStorage.getItem("ml_mp3") || "{}");
     intentosPrevios = (s[String(track.key)]?.intentos_repair || s[sq]?.intentos_repair || 0);
   } catch {}
-  if (track.video_id && !(track.repair && intentosPrevios >= 2)) params.set("v", track.video_id);
+  const rechazadas = rechazadasDe(track.artist, track.name);
+  if (rechazadas.length) params.set("excluir", rechazadas.join(","));
+  if (track.video_id && !rechazadas.includes(track.video_id) && !(track.repair && intentosPrevios >= 2)) params.set("v", track.video_id);
   // Duracion real (de iTunes, en segundos) para que el filtro de YouTube
   // busque una version de longitud similar y NO un live/mashup de 7-8 min.
   if (track.duration_ms) {
@@ -381,6 +384,7 @@ async function processOne(track, currentQueue, setQueue) {
     const tieneAudio = guardadoOffline || (!track.online_only && Boolean(previo.audio_url));
     const entry = {
       video_id: data.video_id || previo.video_id || "",
+      audio_video_id: guardadoOffline ? (data.audio_video_id || "") : (previo.audio_video_id || ""),
       audio_url: guardadoOffline ? data.audio_url : (track.online_only ? "" : (previo.audio_url || "")),
       apple_url: data.apple_url || previo.apple_url || "",
       method: tieneAudio ? "audio" : "youtube",

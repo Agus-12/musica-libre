@@ -102,11 +102,11 @@ export async function GET(req) {
   }
 
   const row = await leerNube(claves).catch(() => null);
-  if (row) {
+  if (row && videoId && row.video_id === videoId) {
     return NextResponse.json({ ok: true, verificada: true, videoId: row.video_id || videoId || "", fuente: "nube" });
   }
   const mac = await avisarMac({ q, videoId, ok: false });
-  if (mac && mac.verificada) {
+  if (mac && mac.verificada && videoId && mac.videoId === videoId) {
     await guardarNube({ claves, videoId: mac.videoId || videoId, artist, title, q }).catch(() => {});
     return NextResponse.json({ ok: true, verificada: true, videoId: mac.videoId || videoId || "", fuente: "mac" });
   }

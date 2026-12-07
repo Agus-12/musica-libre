@@ -5,6 +5,7 @@ import { useToast } from "../components/ToastContext";
 import { useDownloads } from "../components/DownloadManager";
 import Explorar from "../spotify/page";
 import FotoArtista from "../components/FotoArtista";
+import identidad from "../utils/identidad-version.cjs";
 import { buscarBiblioteca } from "../utils/buscarBiblioteca.cjs";
 import { buscarEnPlaylist } from "../utils/buscarPlaylist.cjs";
 import { crearBiblioteca, agruparBiblioteca } from "../utils/biblioteca.cjs";
@@ -1972,7 +1973,7 @@ export default function ProfilePage() {
      baja), lo cachea para offline y guarda audio_url. Antes solo guardaba
      el video_id, así que la canción seguía sonando por YouTube y el modo
      offline nunca se arreglaba. */
-  async function reDownload(item) {
+  async function reDownload(item, reemplazo = false) {
     let ilimitado = false;
     let usados = 0;
     try {
@@ -1988,7 +1989,7 @@ export default function ProfilePage() {
       const mp3s = JSON.parse(localStorage.getItem("ml_mp3") || "{}");
       locales = unicasOfflineLocales(mp3s).length;
     } catch {}
-    if (!ilimitado && usados >= LIMITE_FREE) {
+    if (!reemplazo && !ilimitado && usados >= LIMITE_FREE) {
       toast.info("El contador de la cuenta está lleno: ajustando a este teléfono…", 2800);
       for (let i = 0; i < 20 && syncCupoRef.current; i++) await new Promise(r => setTimeout(r, 200));
       const d = await sincronizarCupoOffline(true);
@@ -2001,7 +2002,7 @@ export default function ProfilePage() {
         } catch {}
       }
     }
-    if (!ilimitado && Math.max(usados, locales) >= LIMITE_FREE) {
+    if (!reemplazo && !ilimitado && Math.max(usados, locales) >= LIMITE_FREE) {
       toast.warning(`Límite Free: teléfono ${locales}/${LIMITE_FREE}, cuenta ${usados}/${LIMITE_FREE}. Borra una OFF o pásate a Premium`, 6000);
       return;
     }
@@ -2032,6 +2033,10 @@ export default function ProfilePage() {
         if (data.audio_url || !data.pendiente) break;
         if (data.video_id && !params.get("v")) params.set("v", data.video_id);
         await new Promise(r=>setTimeout(r,10000));
+      }
+      if (reemplazo && (!data.audio_url || !data.audio_video_id || excl.includes(data.audio_video_id))) {
+        toast.warning(data.error || "No se pudo confirmar otra versión; conservé la anterior", 6000);
+        return;
       }
       let guardado = false;
       if (data.audio_url && "caches" in window) {
@@ -2076,19 +2081,21 @@ export default function ProfilePage() {
         } catch {}
       }
 
+      if (reemplazo && !guardado) { toast.warning("No se pudo guardar la nueva versión; conservé la anterior", 6000); return; }
       if (guardado || data.video_id) {
         try{
           const s=JSON.parse(localStorage.getItem("ml_mp3")||"{}");
           const ks=item.keys&&item.keys.length?item.keys:[item.key];
           for(const k of ks) s[k]={...s[k],
             video_id:data.video_id||s[k]?.video_id||"",
+            audio_video_id:guardado?(data.audio_video_id||""):(s[k]?.audio_video_id||""),
             audio_url:guardado?data.audio_url:(s[k]?.audio_url||""),
             method:guardado?"audio":(s[k]?.method||"youtube"), online_only: guardado ? false : Boolean(s[k]?.online_only),
             name:s[k]?.name||item.title||"", artist:s[k]?.artist||item.artist||"",
             cover:s[k]?.cover||item.cover_url||"",
             saved_at:Date.now()};
           localStorage.setItem("ml_mp3",JSON.stringify(s));
-        }catch{}
+        } catch (e) { if (reemplazo) throw e; }
         // Si ya se guardó correctamente, retirar cualquier tarea vieja
         // de la misma canción que siga apareciendo como "esperando".
         if (guardado) {
@@ -2105,8 +2112,8 @@ export default function ProfilePage() {
         refreshDownloads();
       }
       else toast.warning("No se encontro",4000);
-    } catch { toast.error("Error buscando",3000); }
-    setDownloadingItems(p=>({...p,[item.key]:false}));
+    } catch { toast.error("Error buscando; conservé la versión anterior",4000); }
+    finally { setDownloadingItems(p=>({...p,[item.key]:false})); }
   }
 
 
@@ -2215,26 +2222,18 @@ export default function ProfilePage() {
   }
 
   async function versionIncorrecta(item, yaPregunto) {
-    if (!yaPregunto && !window.confirm("¿No es la canción correcta? Vamos a borrar esta versión y buscar otra distinta.")) return;
-    const vid = item.video_id || "";
-    marcarRechazada(item.artist, item.title, vid);
-    const q = ((item.artist || "") + " " + (item.title || "")).trim();
-    try {
-      const s = JSON.parse(localStorage.getItem("ml_mp3") || "{}");
-      const ks = item.keys && item.keys.length ? item.keys : [item.key];
-      for (const k of ks) if (s[k]) s[k] = { ...s[k], audio_url: "", video_id: "", method: "youtube" };
-      localStorage.setItem("ml_mp3", JSON.stringify(s));
-    } catch {}
-    if (item.audio_url && "caches" in window) {
-      try { const c = await caches.open("ml-saved-v1"); await c.delete(item.audio_url); } catch {}
+    if (!yaPregunto && !window.confirm("¿No es la canción correcta? Buscaremos otra versión sin borrar esta hasta guardarla.")) return;
+    let locales = {};
+    try { locales = JSON.parse(localStorage.getItem("ml_mp3") || "{}"); } catch {}
+    const vid = identidad.idVersionReproducida(item, locales);
+    if (!vid) {
+      toast.warning("Esta descarga antigua no tiene identificada su versión. Conservé el archivo; busca la canción en YouTube Music para elegir otra manualmente.", 9000);
+      return;
     }
-    try {
-      await fetch("/api/borrar-cancion?v=" + encodeURIComponent(vid) + "&q=" + encodeURIComponent(q) + "&rechazar=1");
-    } catch {}
+    marcarRechazada(item.artist, item.title, vid);
     if ((item.keys || [item.key]).includes(playingKey)) stopPlayback();
-    refreshDownloads();
     toast.info("Buscando otra versión: " + item.title, 3000);
-    await reDownload({ ...item, video_id: "", audio_url: "" });
+    await reDownload(item, true);
   }
 
   async function deleteDownload(item) {
