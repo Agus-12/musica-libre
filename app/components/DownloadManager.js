@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState, useRef, createContext, useContext, useCallback } from "react";
+import { guardarAudioConProgreso } from "../utils/guardarAudioConProgreso.cjs";
 
 const STORAGE_KEY = "aura_dl_queue_v1";
 
@@ -44,7 +45,7 @@ export function DownloadProvider({ children }) {
           setQueue(saved
             .filter(t => t.status !== "done")
             .map(t => (t.status === "downloading" || (t.repair && t.status === "failed"))
-              ? { ...t, status: "pending" } : t));
+              ? { ...t, status: "pending", progreso: null, fase: null } : t));
         }
       }
     } catch {}
@@ -231,7 +232,7 @@ async function processOne(track, currentQueue, setQueue) {
     } catch {}
   }
 
-  setQueue(prev => prev.map(t => t.id === track.id ? { ...t, status: "downloading" } : t));
+  setQueue(prev => prev.map(t => t.id === track.id ? { ...t, status: "downloading", progreso: null, fase: "preparando" } : t));
   const params = new URLSearchParams();
   params.set("q", sq);
   params.set("track_key", String(track.key || sq).slice(0, 300));
@@ -311,10 +312,28 @@ async function processOne(track, currentQueue, setQueue) {
       data.audio_url += (data.audio_url.includes("?") ? "&" : "?") + "r=" + Date.now();
       const c = await caches.open("ml-saved-v1");
       try { await c.delete(data.audio_url); } catch {}
-      const r = await fetch(data.audio_url, { headers: { Accept: "audio/*,*/*" }, cache: "no-store" });
+      // La copia de red es distinta de la clave final: el service worker
+      // deja pasar su stream, pero el audio guardado conserva Range/offline.
+      const transferencia = new URL(data.audio_url, window.location.href);
+      transferencia.searchParams.set("aura-transferencia", "1");
+      setQueue(prev => prev.map(t => t.id === track.id ? { ...t, fase: "guardando", progreso: null } : t));
+      const r = await fetch(transferencia.toString(), { headers: { Accept: "audio/*,*/*" }, cache: "no-store" });
       if (r.ok && r.status === 200) {
-        await c.put(data.audio_url, r.clone());
-        guardadoOffline = true;
+        try {
+          await guardarAudioConProgreso(c, data.audio_url, r, (porcentaje) => {
+            setQueue(prev => prev.map(t => t.id === track.id && t.status === "downloading" ? { ...t, progreso: porcentaje } : t));
+          });
+          guardadoOffline = true;
+        } catch {
+          // Algunos navegadores no permiten guardar streams: volver al
+          // método anterior, sin porcentaje, sin perder la descarga offline.
+          setQueue(prev => prev.map(t => t.id === track.id ? { ...t, progreso: null } : t));
+          const respaldo = await fetch(data.audio_url, { headers: { Accept: "audio/*,*/*" }, cache: "no-store" });
+          if (respaldo.ok && respaldo.status === 200) {
+            await c.put(data.audio_url, respaldo.clone());
+            guardadoOffline = true;
+          }
+        }
       }
     } catch {}
   }

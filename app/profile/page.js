@@ -2718,6 +2718,7 @@ export default function ProfilePage() {
                 <span style={{display:"inline-block",width:7,height:7,borderRadius:"50%",background:"#eab308",animation:"pulse 1.2s infinite"}}/>
                 DESCARGANDO ({queue.filter(t=>t.status!=="done").length})
               </div>
+              <div style={{maxHeight:280,overflowY:"auto",overscrollBehavior:"contain"}} aria-label="Cola de descargas; desplázate para ver más">
               {queue.filter(t=>t.status!=="done").map(t=>(
                 <div key={t.id} style={{display:"flex",alignItems:"center",gap:10,padding:"9px 14px",borderBottom:"1px solid var(--border2)"}}>
                   <CoverImg url={t.cover} size={38} r={6}/>
@@ -2730,7 +2731,7 @@ export default function ProfilePage() {
                         ? <span style={{color:"#eab308",fontSize:"0.68em",fontWeight:700,flexShrink:0}} title="La Mac aún la está bajando; se reintenta solo">esperando…</span>
                         : <span style={{color:"#ef4444",fontSize:"0.68em",fontWeight:700,flexShrink:0}} title={t.error||""}>falló</span>)
                     : t.status==="downloading"
-                      ? <span style={{color:"#eab308",fontSize:"0.68em",fontWeight:700,flexShrink:0}}>bajando…</span>
+                      ? <span style={{color:"#eab308",fontSize:"0.68em",fontWeight:700,flexShrink:0,textAlign:"right"}}>{t.fase === "guardando" ? (Number.isFinite(t.progreso) ? `Guardando ${t.progreso}%` : "Guardando…") : "Preparando…"}</span>
                       : <span style={{color:"var(--text4)",fontSize:"0.68em",fontWeight:700,flexShrink:0}}>en cola</span>}
                   <button
                     onClick={() => cancelById && cancelById(t.id)}
@@ -2739,6 +2740,8 @@ export default function ProfilePage() {
                   >×</button>
                 </div>
               ))}
+              </div>
+              {queue.filter(t=>t.status!=="done").length>5 && <div style={{padding:"7px 14px",fontSize:"0.68em",color:"var(--text4)",borderTop:"1px solid var(--border)"}}>Desliza para ver las demás canciones</div>}
             </div>
           )}
           {downloadedMusic.length===0 ? (
@@ -3036,7 +3039,8 @@ export default function ProfilePage() {
           a pantalla completa estilo iTunes/Apple Music del celular. */}
       {preguntaVersion && (
         <div style={{position:"fixed",left:10,right:10,top:"max(12px, env(safe-area-inset-top))",zIndex:50000,background:"#16161f",border:"2px solid #22c55e",borderRadius:16,padding:"14px 14px 12px",boxShadow:"0 12px 40px rgba(0,0,0,.6)"}}>
-          <div style={{color:"#fff",fontWeight:800,fontSize:"1em",marginBottom:4}}>¿Es esta la canción?</div>
+          <button onClick={()=>setPreguntaVersion(null)} aria-label="Cerrar pregunta por ahora" title="Decidir después" style={{position:"absolute",right:10,top:9,width:32,height:32,display:"flex",alignItems:"center",justifyContent:"center",border:"none",borderRadius:8,background:"transparent",color:"#b8b8c8",cursor:"pointer"}}><Ico d={<><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></>} size={17} stroke="currentColor"/></button>
+          <div style={{color:"#fff",fontWeight:800,fontSize:"1em",marginBottom:4,paddingRight:36}}>¿Es esta la canción?</div>
           <div style={{color:"#b8b8c8",fontSize:"0.8em",marginBottom:12,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{preguntaVersion.title} — {preguntaVersion.artist}</div>
           <div style={{display:"flex",gap:8}}>
             <button onClick={confirmarVersionSi} style={{flex:1,padding:"12px 10px",borderRadius:12,border:"none",background:"#22c55e",color:"#fff",fontWeight:800,fontSize:"0.9em",cursor:"pointer"}}>Sí, esta es</button>

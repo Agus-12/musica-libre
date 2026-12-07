@@ -83,6 +83,17 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  /* Transferencia para descarga offline: dejar pasar el stream sin
+     precargarlo aquí para que la app pueda medir bytes reales. La URL
+     final del audio sigue usando audioConRange como siempre. */
+  if (url.searchParams.has('aura-transferencia') && url.pathname.startsWith('/audio/')) {
+    event.respondWith((async () => {
+      if (await modoSinDatos()) return new Response('Modo sin datos activo', { status: 503 });
+      return fetch(request, { cache: 'no-store' });
+    })());
+    return;
+  }
+
   /* ── AUDIO: manejo de Range (esto es lo que arregla el iPhone) ──
      Safari/iOS pide "Range: bytes=0-1" y EXIGE un 206 Partial Content.
      Si le devolvemos el archivo entero con 200, no reproduce: barra de
