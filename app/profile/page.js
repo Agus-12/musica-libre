@@ -7,6 +7,7 @@ import Explorar from "../spotify/page";
 import FotoArtista from "../components/FotoArtista";
 import identidad from "../utils/identidad-version.cjs";
 import { motivoVisible } from "../utils/estado-descarga.cjs";
+import { crearControlFinAudio } from "../utils/fin-audio.cjs";
 import { buscarBiblioteca } from "../utils/buscarBiblioteca.cjs";
 import { buscarEnPlaylist } from "../utils/buscarPlaylist.cjs";
 import { crearBiblioteca, agruparBiblioteca } from "../utils/biblioteca.cjs";
@@ -109,6 +110,9 @@ export default function ProfilePage() {
   const mediaFixRef = useRef(null);       // reescritura de la portada en la pantalla de bloqueo
   const wakeRef = useRef(null);           // reanudar al volver a la app
   const audioRef = useRef(null);          // <audio> para archivos guardados (offline)
+  const audioItemRef = useRef(null);      // pista actual; los eventos no deben capturar la primera
+  const controlFinAudioRef = useRef(null);
+  if (!controlFinAudioRef.current) controlFinAudioRef.current = crearControlFinAudio();
   const finRealRef = useRef(0);           // duración real (iTunes): corta colas de ruido
   const enSilencioRef = useRef(false);    // el elemento está tocando el silencio guardián
   const posPausaRef = useRef(0);          // dónde quedó la canción real
@@ -135,6 +139,7 @@ export default function ProfilePage() {
     const a = audioRef.current;
     if (!a) return;
     posPausaRef.current = a.currentTime || 0;
+    controlFinAudioRef.current.pausar();
     try { a.pause(); } catch {}
     setIsPlaying(false);
     try { navigator.mediaSession.playbackState = "paused"; } catch {}
@@ -143,16 +148,21 @@ export default function ProfilePage() {
     const a = audioRef.current;
     if (!a) return;
     const destino = posPausaRef.current || a.currentTime || 0;
+    const item = audioItemRef.current;
+    controlFinAudioRef.current.reanudar();
     const pr = a.play();
     if (pr && pr.catch) pr.catch(() => {
+      if (!usingAudioRef.current || audioItemRef.current !== item || !controlFinAudioRef.current.puedeReanudar()) return;
       // iOS congeló el elemento: recargar en el mismo punto y reintentar
       try {
         a.load();
-        const alCargar = () => { try { a.currentTime = destino; } catch {} a.removeEventListener("loadedmetadata", alCargar); };
+        const alCargar = () => { if (audioItemRef.current === item) { try { a.currentTime = destino; } catch {} } a.removeEventListener("loadedmetadata", alCargar); };
         a.addEventListener("loadedmetadata", alCargar);
         const pr2 = a.play();
-        if (pr2 && pr2.catch) pr2.catch(() => {});
-      } catch {}
+        if (pr2 && pr2.catch) pr2.catch(() => {
+          if (usingAudioRef.current && audioItemRef.current === item && controlFinAudioRef.current.puedeReanudar()) setIsPlaying(false);
+        });
+      } catch { setIsPlaying(false); }
     });
     setIsPlaying(true);
     try { navigator.mediaSession.playbackState = "playing"; } catch {}
@@ -201,6 +211,7 @@ export default function ProfilePage() {
   const usingAudioRef = useRef(false);    // ¿estamos usando el archivo o YouTube?
   const seekingRef = useRef(false);       // espejo de `seeking` para los eventos
   const [isOnline, setIsOnline] = useState(true);
+  const [conexionLista, setConexionLista] = useState(false);
   const [downloadedMusic, setDownloadedMusic] = useState([]);
   const [audiosLocales, setAudiosLocales] = useState({});
 
@@ -628,6 +639,8 @@ export default function ProfilePage() {
       setAccentAct(localStorage.getItem("aura_accent") || "#7c5cfc");
       setFuenteAct(localStorage.getItem("aura_fuente") || "");
     } catch {}
+    setIsOnline(navigator.onLine);
+    setConexionLista(true);
     cargarAmigos();
     const alCambiarDatos = (e) => setSinDatos(Boolean(e.detail));
     window.addEventListener("aura-sin-datos", alCambiarDatos);
@@ -1411,21 +1424,20 @@ export default function ProfilePage() {
   useEffect(() => {
     function onVisibility() {
       if (document.visibilityState !== "visible") return;
-      if (!isPlaying) return;
-      /* Si lo que suena es un ARCHIVO, aquí el iframe de YouTube NI SE
-         TOCA: despertarlo resucitaba la canción ANTERIOR que quedó
-         cargada ahí (y al volver a poner la tuya, sonaban las dos). */
+      /* El sistema puede pausar el archivo o entregar el evento de fin
+         tarde. Solo recuperamos si el usuario no lo pausó a propósito. */
       if (usingAudioRef.current) {
         try {
           const a = audioRef.current;
-          if (a && a.paused && !enSilencioRef.current) {
+          if (a && a.ended) avanzarAudioUnaVez();
+          else if (a && a.paused && !enSilencioRef.current && controlFinAudioRef.current.puedeReanudar()) {
             const pr = a.play();
             if (pr && pr.catch) pr.catch(() => {});
           }
         } catch {}
         return;
       }
-      if (!playerRef.current || !playerReadyRef.current) return;
+      if (!isPlaying || !playerRef.current || !playerReadyRef.current) return;
       try {
         const st = playerRef.current.getPlayerState();
         if (st !== 1) { playerRef.current.playVideo(); kickPlay(); }
@@ -1527,6 +1539,8 @@ export default function ProfilePage() {
                 resolve(playerRef.current);
               },
               onStateChange: (e) => {
+                // El iframe anterior no puede cambiar el estado del audio local.
+                if (usingAudioRef.current) return;
                 if (e.data === 0) {           // terminó → siguiente
                   if (kickRef.current) { clearInterval(kickRef.current); kickRef.current = null; }
                   handleTrackEnd();
@@ -1572,6 +1586,11 @@ export default function ProfilePage() {
   /* Reproduce un ARCHIVO de audio real (el que se guardó en caché).
      A diferencia del iframe de YouTube, esto sí suena sin internet. */
   function startAudioFile(item) {
+    // Marcar primero el cambio: stopVideo puede emitir eventos tardíos.
+    usingAudioRef.current = true;
+    audioItemRef.current = item;
+    controlFinAudioRef.current.iniciar();
+    liveRef.current = { ...liveRef.current, playingKey: item.key };
     // Si venía sonando YouTube, lo paramos
     try { if (playerRef.current && playerReadyRef.current) playerRef.current.stopVideo(); } catch {}
 
@@ -1593,7 +1612,7 @@ export default function ProfilePage() {
           if (a.currentTime >= fin) {
             finRealRef.current = 0;
             try { a.pause(); } catch {}
-            handleTrackEnd();
+            avanzarAudioUnaVez();
             return;
           }
         }
@@ -1602,9 +1621,9 @@ export default function ProfilePage() {
         setDuration(d);
         setProgress(d > 0 ? (a.currentTime / d) * 100 : 0);
       });
-      a.addEventListener("ended", () => handleTrackEnd());
+      a.addEventListener("ended", () => { if (a.ended) avanzarAudioUnaVez(); });
       a.addEventListener("play", () => {
-        if (enSilencioRef.current) return;   // es el guardián, no la canción
+        if (!usingAudioRef.current || enSilencioRef.current) return;   // es el guardián, no la canción
         setIsPlaying(true);
         /* Avisar a iOS el estado REAL: sin esto, tras pausar desde la
            pantalla bloqueada iOS daba la sesión por muerta y el botón
@@ -1612,21 +1631,33 @@ export default function ProfilePage() {
         try { if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing"; } catch {}
       });
       a.addEventListener("pause", () => {
-        if (!a.ended) posPausaRef.current = a.currentTime || 0;
-        if (!a.ended) guardarReanudacion();
+        // En el fin natural, ended avanzará; no marcar la sesión pausada
+        // antes de iniciar la siguiente canción.
+        if (!usingAudioRef.current || !a.paused || a.ended) return;
+        posPausaRef.current = a.currentTime || 0;
+        guardarReanudacion();
         setIsPlaying(false);
         try { if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused"; } catch {}
       });
       a.addEventListener("error", () => {
-        if (enSilencioRef.current || deteniendoRef.current) return;  // error del guardián: ignorar
-        // El archivo cacheado falló: probamos con YouTube si hay conexión
-        if (item.video_id && navigator.onLine) { usingAudioRef.current = false; startTrack(item); }
-        else toast.error("No se pudo reproducir", 3000);
+        if (!usingAudioRef.current || enSilencioRef.current || deteniendoRef.current) return;
+        // El listener se instala una vez: mirar la pista actual, no la
+        // primera que pasó por el elemento. Nunca repetir el mismo archivo roto.
+        const actual = audioItemRef.current;
+        if (usingAudioRef.current && actual?.video_id && liveRef.current.enLinea) {
+          usingAudioRef.current = false;
+          startTrack({ ...actual, audio_url: "" });
+        } else {
+          controlFinAudioRef.current.pausar();
+          setIsPlaying(false);
+          toast.error("No se pudo reproducir el archivo guardado", 3000);
+        }
       });
     }
 
     usingAudioRef.current = true;
     enSilencioRef.current = false;          // canción nueva: fuera guardián
+    posPausaRef.current = 0;
     clearTimeout(silTimerRef.current);
     try { if (audioRef.current) audioRef.current.muted = false; } catch {}
     finRealRef.current = item.duration_ms ? item.duration_ms / 1000 : 0;
@@ -1649,7 +1680,14 @@ export default function ProfilePage() {
       }, { once: true });
       a.load();
       const pr = a.play();
-      if (pr && pr.catch) pr.catch(() => {});
+      if (pr && pr.catch) pr.catch(() => {
+        // Si iOS bloquea el cambio en segundo plano, reflejarlo sin
+        // cancelar la intención de recuperar al volver a la app.
+        if (usingAudioRef.current && audioItemRef.current === item && controlFinAudioRef.current.puedeReanudar()) {
+          setIsPlaying(false);
+          try { if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused"; } catch {}
+        }
+      });
       setIsPlaying(true);
       setupMediaSession(item);
     } catch {
@@ -1676,7 +1714,10 @@ export default function ProfilePage() {
     } catch {}
     // Si la canción tiene archivo guardado, preferimos ese (funciona offline)
     if (item.audio_url) { startAudioFile(item); return; }
+    controlFinAudioRef.current.cancelar();
+    audioItemRef.current = null;
     usingAudioRef.current = false;
+    liveRef.current = { ...liveRef.current, playingKey: item.key };
     // Si veníamos de un archivo, lo paramos. OJO: vaciar el src dispara
     // el evento "error" del audio viejo, y su manejador RESUCITABA la
     // canción anterior por YouTube encima de la nueva (pasaba al poner
@@ -1772,6 +1813,10 @@ export default function ProfilePage() {
     return lista[sig];
   }
 
+  function avanzarAudioUnaVez() {
+    if (usingAudioRef.current && controlFinAudioRef.current.finalizar()) handleTrackEnd();
+  }
+
   function handleTrackEnd() {
     if (liveRef.current.repeat === "one") {
       const lista = visibleList();
@@ -1801,7 +1846,9 @@ export default function ProfilePage() {
     // Pre-cargar la portada para que este en memoria del navegador cuando se
     // arme la metadata. Asi el lock screen no muestra el poster del video
     // de YouTube "por un instante" mientras se carga el real.
-    try { await fetch(as, { mode: 'no-cors' }); } catch {}
+    // No esperar la red: en segundo plano podría retrasar los controles y
+    // dejar activa la metadata de la canción anterior.
+    try { fetch(as, { mode: 'no-cors' }).catch(() => {}); } catch {}
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: item.title || "", artist: item.artist || "", album: "AURA",
@@ -1951,6 +1998,8 @@ export default function ProfilePage() {
   }
 
   function stopPlayback() {
+    controlFinAudioRef.current.cancelar();
+    audioItemRef.current = null;
     deteniendoRef.current = true;
     setTimeout(() => { deteniendoRef.current = false; }, 300);
     clearTimeout(verifyTimerRef.current);
@@ -2294,7 +2343,7 @@ export default function ProfilePage() {
   const listaReproduccion = (contextoPlaylistRef.current && contextoPlaylistRef.current.length)
     ? contextoPlaylistRef.current
     : listaVisible;
-  liveRef.current = { list: listaReproduccion, playingKey, shuffle, repeat };
+  liveRef.current = { list: listaReproduccion, playingKey, shuffle, repeat, enLinea };
 
   // El Explorar embebido escucha esto para pintar en verde lo que suena
   useEffect(() => {
@@ -2745,7 +2794,11 @@ export default function ProfilePage() {
       )}
 
       {/* ── Vista EXPLORAR: la página de música embebida (mismo player) ── */}
-      {vista === "explorar" && <Explorar />}
+      {vista === "explorar" && conexionLista && (enLinea ? <Explorar /> : (
+        <div role="status" style={{margin:"28px auto",padding:"22px",maxWidth:480,textAlign:"center",borderRadius:14,background:"var(--panel)",border:"1px solid var(--border)",color:"var(--text3)",fontSize:"0.95em"}}>
+          Explorar no está disponible en modo offline.
+        </div>
+      ))}
 
       {/* Título de la sección + pestañas */}
       {vista === "musica" && (
