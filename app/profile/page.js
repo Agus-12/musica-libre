@@ -4,6 +4,8 @@ import { useUser } from "../components/UserContext";
 import { useToast } from "../components/ToastContext";
 import { useDownloads } from "../components/DownloadManager";
 import Explorar from "../spotify/page";
+import FotoArtista from "../components/FotoArtista";
+import { buscarBiblioteca } from "../utils/buscarBiblioteca.cjs";
 import { buscarEnPlaylist } from "../utils/buscarPlaylist.cjs";
 import { crearBiblioteca, agruparBiblioteca } from "../utils/biblioteca.cjs";
 import { aliasesDe, gruposAliasLocales, LIMITE_FREE, unicasOfflineLocales } from "../utils/offlineCupo";
@@ -74,6 +76,7 @@ export default function ProfilePage() {
   const [tab, setTab] = useState("downloads");
   const [favType, setFavType] = useState("album");
   const [grupoMusica, setGrupoMusica] = useState(null);
+  const [busquedaBiblioteca, setBusquedaBiblioteca] = useState("");
   const [infoAlbumes, setInfoAlbumes] = useState({});
   const [guardandoFaltantes, setGuardandoFaltantes] = useState(false);
   const [selectedPlaylist, setSelectedPlaylist] = useState(null);
@@ -274,6 +277,27 @@ export default function ProfilePage() {
   /* Sección activa: musica | playlists | cuenta (la elige el menú).
      Cambiar de sección NO recarga la página: la música no se corta. */
   const [vista, setVista] = useState("explorar");
+  const barraMusicaRef = useRef(null);
+  const [barraMusicaFija, setBarraMusicaFija] = useState(false);
+  const [barraMusicaTop, setBarraMusicaTop] = useState(0);
+  useEffect(() => {
+    if (vista !== "musica") { setBarraMusicaFija(false); return; }
+    let frame = 0;
+    const medir = () => {
+      frame = 0;
+      const nodo = barraMusicaRef.current;
+      if (!nodo) return;
+      const nav = document.querySelector("nav");
+      const top = Math.max(0, Math.round(nav ? nav.getBoundingClientRect().bottom : 0));
+      setBarraMusicaTop(top);
+      setBarraMusicaFija(nodo.getBoundingClientRect().bottom <= top);
+    };
+    const alMover = () => { if (!frame) frame = requestAnimationFrame(medir); };
+    window.addEventListener("scroll", alMover, { passive: true });
+    window.addEventListener("resize", alMover);
+    alMover();
+    return () => { window.removeEventListener("scroll", alMover); window.removeEventListener("resize", alMover); if (frame) cancelAnimationFrame(frame); };
+  }, [vista]);
   useEffect(() => {
     try { const v = localStorage.getItem("aura_vista"); if (v) setVista(v); } catch {}
     const alVista = (e) => setVista(e.detail || "musica");
@@ -2295,6 +2319,18 @@ export default function ProfilePage() {
     <button onClick={onClick} title={title} style={{background:bg,border:"none",color,cursor:"pointer",padding:2,flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center"}}>{icon}</button>
   );
 
+  function botonesMusica() {
+    const cambiar = (destino) => {
+      if (tab !== destino) { setTab(destino); setSelectedPlaylist(null); try { window.scrollTo(0, 0); } catch {} }
+    };
+    const boton = (destino) => ({...SM,background:tab===destino?(destino==="downloads"?"#22c55e":"var(--accent)"):"var(--panel)",color:tab===destino?"#fff":"var(--text3)",padding:"8px 9px",fontSize:"0.78em",display:"flex",alignItems:"center",gap:6,whiteSpace:"nowrap",flexShrink:0});
+    return <div style={{display:"flex",gap:6,overflowX:"auto",scrollbarWidth:"none"}}>
+      <button onClick={()=>cambiar("downloads")} style={boton("downloads")}><Ico d={<><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></>} size={14} stroke="currentColor"/> Descargadas ({downloadedMusic.length})</button>
+      <button onClick={()=>cambiar("favorites")} style={boton("favorites")}><Ico d={<path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/>} size={14} fill="currentColor" stroke="currentColor"/> Toda mi música</button>
+      <button onClick={()=>cambiar("stats")} style={boton("stats")}><Ico d={<><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></>} size={14} stroke="currentColor"/> Stats</button>
+    </div>;
+  }
+
   return (
     <div style={{maxWidth:vista==="explorar"?1000:900,margin:"0 auto",paddingTop:vista==="explorar"?0:20,paddingLeft:vista==="explorar"?0:20,paddingRight:vista==="explorar"?0:20,boxSizing:"border-box",paddingBottom:hp?"calc(135px + env(safe-area-inset-bottom))":"calc(20px + env(safe-area-inset-bottom))"}}>
       <div id="yt-player-container" style={{position:"fixed",left:0,bottom:0,width:1,height:1,opacity:0.02,pointerEvents:"none",overflow:"hidden",zIndex:0}}/>
@@ -2713,17 +2749,8 @@ export default function ProfilePage() {
       {vista === "musica" && (
         <>
           <h1 style={{fontSize:"1.25em",fontWeight:800,marginBottom:14,color:"var(--text-strong)"}}>Mi música</h1>
-          <div style={{display:"flex",gap:6,marginBottom:20,flexWrap:"wrap"}}>
-            <button onClick={()=>{setTab("downloads");setSelectedPlaylist(null);}} style={{...SM,background:tab==="downloads"?"#22c55e":"var(--panel)",color:tab==="downloads"?"#fff":"var(--text3)",padding:"8px 16px",display:"flex",alignItems:"center",gap:6}}>
-              <Ico d={<><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></>} size={14} stroke="currentColor"/> Descargadas ({downloadedMusic.filter(x => x.audio_url).length})
-            </button>
-            <button onClick={()=>{setTab("favorites");setSelectedPlaylist(null);}} style={{...SM,background:tab==="favorites"?"var(--accent)":"var(--panel)",color:tab==="favorites"?"#fff":"var(--text3)",padding:"8px 16px",display:"flex",alignItems:"center",gap:6}}>
-              <Ico d={<path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/>} size={14} fill="currentColor" stroke="currentColor"/> Toda mi música
-            </button>
-            <button onClick={()=>{setTab("stats");setSelectedPlaylist(null);}} style={{...SM,background:tab==="stats"?"var(--accent)":"var(--panel)",color:tab==="stats"?"#fff":"var(--text3)",padding:"8px 16px",display:"flex",alignItems:"center",gap:6}}>
-              <Ico d={<><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></>} size={14} stroke="currentColor"/> Stats
-            </button>
-          </div>
+          <div ref={barraMusicaRef} style={{marginBottom:20}}>{botonesMusica()}</div>
+          {barraMusicaFija && <div style={{position:"fixed",top:barraMusicaTop,left:0,right:0,zIndex:90,background:"var(--bg)",borderBottom:"1px solid var(--border)",boxShadow:"0 5px 12px rgba(0,0,0,.15)"}}><div style={{maxWidth:900,margin:"0 auto",padding:"8px 20px",boxSizing:"border-box"}}>{botonesMusica()}</div></div>}
         </>
       )}
       {vista === "playlists" && (
@@ -2963,7 +2990,9 @@ export default function ProfilePage() {
       {tab==="favorites" && (()=>{
         const listaGrupos = favType === "album" ? gruposMusica.albumes : gruposMusica.artistas;
         const grupo = grupoMusica && grupoMusica.tipo === favType ? listaGrupos.find(x=>x.key===grupoMusica.key) : null;
-        const cancionesVisibles = grupo ? grupo.canciones : biblioteca;
+        const conjuntoReproduccion = grupo ? grupo.canciones : biblioteca;
+        const cancionesVisibles = buscarBiblioteca(conjuntoReproduccion, busquedaBiblioteca);
+        const gruposVisibles = buscarBiblioteca(listaGrupos, busquedaBiblioteca);
         const faltantes = faltantesBiblioteca.length;
         const preparando = biblioteca.filter(t=>!t.audio_url).length - faltantes;
         const iconoCorazon = <path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/>;
@@ -2972,8 +3001,8 @@ export default function ProfilePage() {
           const sonando = playingKey === t.key || (t.keys||[]).includes(String(playingKey));
           const enCola = queue.some(q=>String(q.key)===String(t.key) && (q.status==="pending" || q.status==="downloading"));
           return <div key={`${t.key}-${indice}`} style={{display:"flex",alignItems:"center",gap:10,padding:"10px 12px",borderBottom:"1px solid var(--border2)",background:sonando?"rgba(34,197,94,0.10)":"transparent"}}>
-            <button onClick={()=>reproducirBiblioteca(t,cancionesVisibles)} aria-label={`Reproducir ${t.title}`} style={{position:"relative",flexShrink:0,padding:0,border:0,background:"none",cursor:"pointer"}}><CoverImg url={t.cover_url} size={44} r={7}/><span style={{position:"absolute",inset:0,display:"flex",alignItems:"center",justifyContent:"center",background:"rgba(0,0,0,.35)",borderRadius:7}}>{sonando&&isPlaying?<IcoPause size={16}/>:<IcoPlay size={16}/>}</span></button>
-            <div onClick={()=>reproducirBiblioteca(t,cancionesVisibles)} style={{flex:1,minWidth:0,cursor:"pointer"}}><div style={{color:sonando?"#22c55e":"var(--text)",fontSize:"0.88em",fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{t.title}</div><div style={{color:"var(--text4)",fontSize:"0.75em",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{t.artist||"Artista desconocido"}</div></div>
+            <button onClick={()=>reproducirBiblioteca(t,conjuntoReproduccion)} aria-label={`Reproducir ${t.title}`} style={{position:"relative",flexShrink:0,padding:0,border:0,background:"none",cursor:"pointer"}}><CoverImg url={t.cover_url} size={44} r={7}/><span style={{position:"absolute",inset:0,display:"flex",alignItems:"center",justifyContent:"center",background:"rgba(0,0,0,.35)",borderRadius:7}}>{sonando&&isPlaying?<IcoPause size={16}/>:<IcoPlay size={16}/>}</span></button>
+            <div onClick={()=>reproducirBiblioteca(t,conjuntoReproduccion)} style={{flex:1,minWidth:0,cursor:"pointer"}}><div style={{color:sonando?"#22c55e":"var(--text)",fontSize:"0.88em",fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{t.title}</div><div style={{color:"var(--text4)",fontSize:"0.75em",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{t.artist||"Artista desconocido"}</div></div>
             {t.audio_url ? <span style={{color:"#22c55e",fontSize:"0.62em",fontWeight:800}}>OFF</span> : enCola ? <span style={{color:"var(--accent)",fontSize:"0.62em",fontWeight:800}}>EN COLA</span> : null}
             <button onClick={()=>fav ? toggleFavorite("track",fav.item_id) : toggleFavorite("track",t.key,t.title,t.artist,t.cover_url,t.source,{album_id:t.album_id||"",album_name:t.album_name||"",preview_url:t.preview_url||"",duration_ms:t.duration_ms||0})} title={fav?"Quitar corazón":"Marcar con corazón"} aria-label={fav?"Quitar corazón":"Marcar con corazón"} style={{background:"none",border:"none",cursor:"pointer",padding:6,display:"flex",color:fav?"#22c55e":"var(--text5)"}}><Ico d={iconoCorazon} size={17} stroke="currentColor" fill={fav?"currentColor":"none"}/></button>
           </div>;
@@ -2981,9 +3010,14 @@ export default function ProfilePage() {
         return <div>
           <p style={{color:"var(--text4)",fontSize:"0.76em",marginBottom:10}}>Tus corazones y las descargas de este dispositivo, juntos sin cambiar tus favoritos.</p>
           <button onClick={descargarFaltantesBiblioteca} disabled={guardandoFaltantes || !faltantes} style={{display:"inline-flex",alignItems:"center",gap:7,padding:"10px 14px",borderRadius:10,border:"none",background:faltantes?"#22c55e":"var(--panel2)",color:faltantes?"#fff":"var(--text4)",fontWeight:800,fontSize:"0.8em",cursor:faltantes?"pointer":"default",marginBottom:14}}><Ico d={<><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></>} size={15} stroke="currentColor"/>{guardandoFaltantes?"Preparando...":faltantes?`Descargar las que faltan (${faltantes})`:preparando?`${preparando} en cola de descarga`:"Todas disponibles sin conexión"}</button>
-          <div style={{display:"flex",gap:6,marginBottom:15,flexWrap:"wrap"}}>{[["album","Álbumes",gruposMusica.albumes.length],["artist","Artistas",gruposMusica.artistas.length],["track","Canciones",biblioteca.length]].map(([t,label,n])=><button key={t} onClick={()=>{setFavType(t);setGrupoMusica(null);}} style={{...SM,background:favType===t?"#22c55e":"var(--panel)",color:favType===t?"#fff":"var(--text3)"}}>{label} ({n})</button>)}</div>
-          {grupo && <div style={{marginBottom:12}}><button onClick={()=>setGrupoMusica(null)} style={{...SM,background:"var(--panel2)",color:"var(--text2)",display:"flex",alignItems:"center",gap:5,marginBottom:10}}><Ico d={<polyline points="15 18 9 12 15 6"/>} size={14}/> Volver</button><div style={{display:"flex",alignItems:"center",gap:12,background:"var(--panel)",padding:12,borderRadius:10}}><CoverImg url={grupo.cover_url} size={54} r={8}/><div style={{minWidth:0}}><div style={{color:"var(--text)",fontWeight:800}}>{grupo.name}</div><div style={{color:"var(--text4)",fontSize:"0.75em"}}>{grupo.artist ? grupo.artist+" · " : ""}{grupo.canciones.length} canciones tuyas</div></div>{grupo.favorito && <button onClick={()=>{if(favType!=="album" || window.confirm("¿Quitar este álbum de favoritos? También se quitarán los corazones de sus canciones; las descargas no se borran.")) toggleFavorite(grupo.favorito.item_type,grupo.favorito.item_id);}} aria-label="Quitar de favoritos" title="Quitar de favoritos" style={{marginLeft:"auto",border:0,background:"none",cursor:"pointer",color:"#22c55e",padding:8}}><Ico d={iconoCorazon} size={18} stroke="currentColor" fill="currentColor"/></button>}</div></div>}
-          {(favType==="track"||grupo) ? (cancionesVisibles.length ? <div style={{background:"var(--panel2)",border:"1px solid var(--border)",borderRadius:12,overflow:"hidden"}}>{filas}</div> : <p style={{textAlign:"center",padding:25,color:"var(--text5)"}}>Todavía no hay canciones tuyas aquí.</p>) : listaGrupos.length ? <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(145px,1fr))",gap:10}}>{listaGrupos.map(g=><button key={g.key} onClick={()=>setGrupoMusica({tipo:favType,key:g.key})} style={{background:"var(--panel)",borderRadius:10,overflow:"hidden",border:"1px solid var(--border)",textAlign:"left",padding:0,cursor:"pointer",color:"var(--text)"}}><CoverImg url={g.cover_url}/><div style={{padding:"8px 9px"}}><div style={{fontSize:"0.78em",fontWeight:700,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{g.name}</div><div style={{color:"var(--text4)",fontSize:"0.68em"}}>{g.artist ? g.artist+" · " : ""}{g.canciones.length} canciones tuyas</div></div></button>)}</div> : <p style={{textAlign:"center",padding:25,color:"var(--text5)"}}>Todavía no tienes música en esta sección.</p>}
+          <div style={{display:"flex",gap:6,marginBottom:15,flexWrap:"wrap"}}>{[["album","Álbumes",gruposMusica.albumes.length],["artist","Artistas",gruposMusica.artistas.length],["track","Canciones",biblioteca.length]].map(([t,label,n])=><button key={t} onClick={()=>{setFavType(t);setGrupoMusica(null);setBusquedaBiblioteca("");}} style={{...SM,background:favType===t?"#22c55e":"var(--panel)",color:favType===t?"#fff":"var(--text3)"}}>{label} ({n})</button>)}</div>
+          <div style={{position:"relative",marginBottom:12}}>
+            <span style={{position:"absolute",left:12,top:"50%",transform:"translateY(-50%)",display:"flex",pointerEvents:"none"}}><Ico d={<><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></>} size={15} stroke="var(--text4)"/></span>
+            <input value={busquedaBiblioteca} onChange={e=>setBusquedaBiblioteca(e.target.value)} aria-label="Buscar en toda mi música" placeholder={grupo?"Buscar canción...":favType==="album"?"Buscar álbum o artista...":favType==="artist"?"Buscar artista...":"Buscar canción o artista..."} style={{width:"100%",boxSizing:"border-box",padding:"11px 36px",borderRadius:10,border:"1px solid var(--border)",background:"var(--panel2)",color:"var(--text)",fontSize:"0.9em",outline:"none"}}/>
+            {busquedaBiblioteca && <button onClick={()=>setBusquedaBiblioteca("")} aria-label="Limpiar búsqueda" style={{position:"absolute",right:8,top:"50%",transform:"translateY(-50%)",background:"none",border:"none",cursor:"pointer",padding:4,display:"flex"}}><Ico d={<><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></>} size={14} stroke="var(--text4)"/></button>}
+          </div>
+          {grupo && <div style={{marginBottom:12}}><button onClick={()=>{setGrupoMusica(null);setBusquedaBiblioteca("");}} style={{...SM,background:"var(--panel2)",color:"var(--text2)",display:"flex",alignItems:"center",gap:5,marginBottom:10}}><Ico d={<polyline points="15 18 9 12 15 6"/>} size={14}/> Volver</button><div style={{display:"flex",alignItems:"center",gap:12,background:"var(--panel)",padding:12,borderRadius:10}}>{favType==="artist" ? <FotoArtista nombre={grupo.name} favorita={grupo.favorito?.cover_url} enLinea={enLinea} size={54} radius={8}/> : <CoverImg url={grupo.cover_url} size={54} r={8}/>}<div style={{minWidth:0}}><div style={{color:"var(--text)",fontWeight:800}}>{grupo.name}</div><div style={{color:"var(--text4)",fontSize:"0.75em"}}>{grupo.artist ? grupo.artist+" · " : ""}{grupo.canciones.length} canciones tuyas</div></div>{grupo.favorito && <button onClick={()=>{if(favType!=="album" || window.confirm("¿Quitar este álbum de favoritos? También se quitarán los corazones de sus canciones; las descargas no se borran.")) toggleFavorite(grupo.favorito.item_type,grupo.favorito.item_id);}} aria-label="Quitar de favoritos" title="Quitar de favoritos" style={{marginLeft:"auto",border:0,background:"none",cursor:"pointer",color:"#22c55e",padding:8}}><Ico d={iconoCorazon} size={18} stroke="currentColor" fill="currentColor"/></button>}</div></div>}
+          {(favType==="track"||grupo) ? (cancionesVisibles.length ? <div style={{background:"var(--panel2)",border:"1px solid var(--border)",borderRadius:12,overflow:"hidden"}}>{filas}</div> : <p style={{textAlign:"center",padding:25,color:"var(--text5)"}}>{busquedaBiblioteca ? "No encontramos canciones con esa búsqueda." : "Todavía no hay canciones tuyas aquí."}</p>) : gruposVisibles.length ? <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(145px,1fr))",gap:10}}>{gruposVisibles.map(g=><button key={g.key} onClick={()=>{setGrupoMusica({tipo:favType,key:g.key});setBusquedaBiblioteca("");}} style={{background:"var(--panel)",borderRadius:10,overflow:"hidden",border:"1px solid var(--border)",textAlign:"left",padding:0,cursor:"pointer",color:"var(--text)"}}>{favType==="artist" ? <FotoArtista nombre={g.name} favorita={g.favorito?.cover_url} enLinea={enLinea}/> : <CoverImg url={g.cover_url}/>}<div style={{padding:"8px 9px"}}><div style={{fontSize:"0.78em",fontWeight:700,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{g.name}</div><div style={{color:"var(--text4)",fontSize:"0.68em"}}>{g.artist ? g.artist+" · " : ""}{g.canciones.length} canciones tuyas</div></div></button>)}</div> : <p style={{textAlign:"center",padding:25,color:"var(--text5)"}}>{busquedaBiblioteca ? "No encontramos resultados con esa búsqueda." : "Todavía no tienes música en esta sección."}</p>}
         </div>;
       })()}
 
