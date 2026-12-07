@@ -30,3 +30,28 @@ test('Top México y global se mantienen distintos y ver más incluye 50 sin alte
   const tracks=parseSpotifyEmbed(html,50);
   assert.equal(tracks.length,50); assert.equal(tracks[13].rank,14); assert.equal(tracks[49].rank,50);
 });
+
+test('portada de respaldo pertenece a la pista exacta y solo permite CDN seguros', () => {
+  const { urlOembedPista, portadaOembed } = require('../app/utils/top-mexico.cjs');
+  const id='0vGKL7wzfkhzGEJScbYt7N';
+  assert.equal(urlOembedPista('spotify:track:'+id), 'https://open.spotify.com/oembed?url='+encodeURIComponent('https://open.spotify.com/track/'+id));
+  assert.equal(urlOembedPista('spotify:album:'+id), '');
+  assert.equal(urlOembedPista('spotify:track:../../evil'), '');
+  assert.match(portadaOembed('https://image-cdn-fa.spotifycdn.com/image/abc'), /^https:/);
+  assert.match(portadaOembed('https://i.scdn.co/image/abc'), /^https:/);
+  assert.equal(portadaOembed('https://spotifycdn.com.evil.test/image'), '');
+  assert.equal(portadaOembed('http://i.scdn.co/image/abc'), '');
+});
+test('el Top muestra solo fecha día y mes, sin nombre de servicio ni hora; conserva copia guardada', () => {
+  const { subtituloTop } = require('../app/utils/top-mexico.cjs');
+  const s=subtituloTop('2026-08-17T12:00:00',false);
+  assert.match(s, /^Top 50 · 17 ago\.?$/);
+  assert.doesNotMatch(s, /spotify|consultado|2026|\d\d:\d\d/i);
+  assert.match(subtituloTop('2026-08-17T12:00:00',true), /^Copia guardada · Top 50 · /);
+  assert.equal(subtituloTop(null,false),'Top 50');
+});
+test('ver más conserva la portada previa aunque no exista un álbum identificado', () => {
+  const { conservarPortadaTop } = require('../app/utils/top-mexico.cjs');
+  assert.deepEqual(conservarPortadaTop({id:'1',cover:'',album_id:'',source:''},{id:'1',cover:'url',album_id:'',source:''}),{id:'1',cover:'url',album_id:'',source:''});
+  assert.deepEqual(conservarPortadaTop({id:'1',cover:'',album_id:'',source:''},{id:'1',cover:'url',album_id:'42',source:'deezer'}),{id:'1',cover:'url',album_id:'42',source:'deezer'});
+});

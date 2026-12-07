@@ -5,6 +5,7 @@ import { useToast } from "../components/ToastContext";
 import AddToPlaylistModal from "../components/AddToPlaylistModal";
 import { useDownloads } from "../components/DownloadManager";
 import paraTi from "../utils/para-ti.cjs";
+import topUtils from "../utils/top-mexico.cjs";
 
 // Iconos SVG (mismo trazo de línea que el resto de la app)
 function Ico({ d, size = 16, fill = "none", stroke = "currentColor", sw = 2 }) {
@@ -553,7 +554,7 @@ export default function SpotifyPage() {
         const anteriores = new Map(respaldo.momento.map(t => [t.id, t]));
         d.momento = d.momento.map(t => {
           const anterior = anteriores.get(t.id);
-          return !t.album_id && anterior?.album_id ? { ...t, album_id: anterior.album_id, cover: anterior.cover, source: anterior.source } : t;
+          return topUtils.conservarPortadaTop(t, anterior);
         });
       }
       setTops(prev => ({ ...prev, [tipo]: { data: d, guardado: !navigator.onLine || Date.now() - Date.parse(d.consultado) > 86400000, cargando: false, ampliado: ampliar } }));
@@ -968,13 +969,6 @@ export default function SpotifyPage() {
             </button>
           </div>
 
-          {/* Chips de mood: búsqueda al toque */}
-          <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 6, marginBottom: 20, marginLeft: -20, marginRight: -20, paddingLeft: 20, paddingRight: 20 }}>
-            {[["Fiesta", "fiesta reggaeton hits"], ["Chill", "chill relax acoustic"], ["Gym", "gym workout motivation"], ["Corazón roto", "sad canciones para llorar"], ["Road trip", "road trip classics"], ["Noventas", "90s hits"]].map(([et, q]) => (
-              <button key={et} onClick={() => { setTab("search"); search(q); }} style={{ flexShrink: 0, padding: "8px 16px", borderRadius: 20, border: "1px solid var(--border)", background: "var(--panel)", color: "var(--text2)", fontSize: "0.82em", fontWeight: 700, cursor: "pointer" }}>{et}</button>
-            ))}
-          </div>
-
           {/* Seguir escuchando: un toque y sigue sonando */}
           {recientes.length > 0 && (
             <div style={{ marginBottom: 30 }}>
@@ -1024,12 +1018,13 @@ export default function SpotifyPage() {
                 const region = tipo === "mexico" ? "México" : "Global";
                 return lista.length ? (
                   <div key={tipo} style={{ marginBottom: 30 }}>
-                    <SectionHeader icon={<Ico d={<><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></>} size={18} stroke="#22c55e" />} title={"Éxitos del momento · " + region} subtitle={(estado.guardado ? "Copia guardada · " : "") + (estado.data.fuente || "Spotify · Top 50 " + region) + " · consultado " + new Date(estado.data.consultado).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} />
+                    <SectionHeader icon={<Ico d={<><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></>} size={18} stroke="#22c55e" />} title={"Éxitos del momento · " + region} subtitle={topUtils.subtituloTop(estado.data.consultado, estado.guardado)} />
                     <div style={{ display: "flex", gap: 10, overflowX: "auto", paddingBottom: 8, marginLeft: -20, marginRight: -20, paddingLeft: 20, paddingRight: 20 }}>
                       {visible.map(s => (
                         <div key={s.id} onClick={() => { if (s.album_id) loadAlbum(s.album_id, "deezer", s.name); else { setTab("search"); search(s.name + " " + s.artist.split(",")[0]); } }} style={{ flex: "0 0 120px", width: 120, minWidth: 0, maxWidth: 120, overflow: "hidden", cursor: "pointer" }}>
                           <div style={{ position: "relative" }}>
-                            {s.cover ? <img src={s.cover} alt="" style={{ width: "100%", aspectRatio: 1, objectFit: "cover", borderRadius: 10, display: "block" }} loading="lazy" /> : <div style={{ width: "100%", aspectRatio: 1, borderRadius: 10, background: "var(--border)" }} />}
+                            <div style={{ width: "100%", aspectRatio: 1, borderRadius: 10, background: "var(--border)", display: "flex", alignItems: "center", justifyContent: "center" }}><Ico d={<><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></>} size={30} stroke="var(--text4)" /></div>
+                            {s.cover && <img src={s.cover} alt="" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", borderRadius: 10, display: "block" }} loading="lazy" onError={e => { e.currentTarget.style.visibility = "hidden"; }} onLoad={e => { e.currentTarget.style.visibility = "visible"; }} />}
                             <span style={{ position: "absolute", top: 6, left: 6, background: "rgba(8,10,14,0.8)", color: "#22c55e", fontWeight: 800, fontSize: "0.68em", padding: "2px 7px", borderRadius: 6 }}>#{s.rank}</span>
                           </div>
                           <div style={{ color: "var(--text2)", fontSize: "0.78em", fontWeight: 600, marginTop: 5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{s.name}</div>

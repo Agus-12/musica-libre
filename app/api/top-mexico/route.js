@@ -26,15 +26,27 @@ export async function GET(req) {
         if (t.rank < desde) { momento[i] = result; continue; }
         try {
           const q = `${t.artist.split(',')[0]} ${t.name}`;
-          const r = await fetch('https://api.deezer.com/search?q=' + encodeURIComponent(q) + '&limit=12', { cache: 'no-store', signal: AbortSignal.timeout(2500) });
+          const r = await fetch('https://api.deezer.com/search?q=' + encodeURIComponent(q) + '&limit=12', { cache: 'no-store', signal: AbortSignal.timeout(1800) });
           const d = r.ok ? await r.json() : {};
           const match = top.coincidencia(t, d.data);
           if (match) result = { ...t, album_id: String(match.album.id), cover: match.album.cover_medium || '', source: 'deezer' };
         } catch {}
+        if (!result.cover) {
+          // Spotify oEmbed aporta la carátula de esta pista exacta, sin
+          // atribuirle un álbum si Deezer no encontró coincidencia segura.
+          const oembed = top.urlOembedPista(t.id);
+          if (oembed) {
+            try {
+              const r = await fetch(oembed, { cache: 'no-store', signal: AbortSignal.timeout(2200) });
+              const d = r.ok ? await r.json() : {};
+              result.cover = top.portadaOembed(d.thumbnail_url);
+            } catch {}
+          }
+        }
         momento[i] = result;
       }
     }
-    await Promise.all(Array.from({ length: Math.min(5, tracks.length) }, worker));
+    await Promise.all(Array.from({ length: Math.min(10, tracks.length) }, worker));
     return NextResponse.json({ momento, fuente: tipo === 'global' ? 'Spotify · Top 50 Global' : 'Spotify · Top 50 México', consultado: new Date().toISOString(), url: `https://open.spotify.com/playlist/${playlist}` }, { headers: { 'Cache-Control': 'no-store' } });
   } catch {
     return NextResponse.json({ error: 'No se pudo consultar el Top' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
