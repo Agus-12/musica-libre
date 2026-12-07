@@ -1,5 +1,6 @@
-const PLAYLIST = '37i9dQZEVXbO3qyFxbkOE1';
-function parseSpotifyEmbed(html) {
+const PLAYLISTS = { mexico: '37i9dQZEVXbO3qyFxbkOE1', global: '37i9dQZEVXbMDoHDwVN2tF' };
+const PLAYLIST = PLAYLISTS.mexico;
+function parseSpotifyEmbed(html, limite = 14) {
   const m = String(html).match(/<script id="__NEXT_DATA__" type="application\/json"[^>]*>([\s\S]*?)<\/script>/);
   if (!m) throw new Error('No se pudo leer la lista de Spotify');
   const root = JSON.parse(m[1]);
@@ -11,7 +12,7 @@ function parseSpotifyEmbed(html) {
   }
   const list = buscar(root);
   if (!list) throw new Error('Spotify no devolvió canciones');
-  return list.trackList.slice(0, 14).map((t, i) => ({
+  return list.trackList.slice(0, Math.max(0, Math.min(Number(limite) || 14, 50))).map((t, i) => ({
     id: String(t.uri || i), name: String(t.title || t.name || ''), artist: String(t.subtitle || ''), rank: i + 1,
   })).filter(t => t.name && t.artist);
 }
@@ -21,4 +22,4 @@ function coincidencia(track, candidates) {
   const title = norm(track.name);
   return (candidates || []).find(t => title && artist && norm(t.title) === title && norm(t.artist?.name) === artist && t.album?.id) || null;
 }
-module.exports = { PLAYLIST, parseSpotifyEmbed, coincidencia };
+module.exports = { PLAYLIST, PLAYLISTS, parseSpotifyEmbed, coincidencia };
