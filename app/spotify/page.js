@@ -685,9 +685,9 @@ export default function SpotifyPage() {
     }
   }
 
-  function handleAddToPlaylist(e, itemType, itemId, name, artistName, coverUrl, source) {
+  function handleAddToPlaylist(e, itemType, itemId, name, artistName, coverUrl, source, extraData) {
     e.stopPropagation();
-    setPlaylistModal({ item_type: itemType, item_id: String(itemId), name, artist: artistName, cover_url: coverUrl, source });
+    setPlaylistModal({ item_type: itemType, item_id: String(itemId), name, artist: artistName, cover_url: coverUrl, source, extra_data: extraData || {} });
   }
 
   async function handleSaveOffline(e, itemType, itemId, name, artistName, source, sourceUrl, coverUrl) {
@@ -1256,7 +1256,7 @@ export default function SpotifyPage() {
                       </div>
                       {track.duration && <span style={{ color: "var(--text5)", fontSize: "0.82em", flexShrink: 0 }}>{track.duration}</span>}
                       <ActionBtn active={isFavorite("track", trackKey)} onClick={e => handleFavorite(e, "track", trackKey, track.name, track.artist || album.artist, album.cover_xl || album.cover_big || album.cover_medium, album.source, { preview_url: track.preview_url || "", album_id: album.id || "", duration_ms: track.duration_ms || 0 })} type="fav" size="sm" />
-                      <ActionBtn active={false} onClick={e => handleAddToPlaylist(e, "track", trackKey, track.name, track.artist || album.artist, album.cover_xl || album.cover_big || album.cover_medium, album.source)} type="add" size="sm" />
+                      <ActionBtn active={false} onClick={e => handleAddToPlaylist(e, "track", trackKey, track.name, track.artist || album.artist, album.cover_xl || album.cover_big || album.cover_medium, album.source, { album_id: album.id || "", preview_url: track.preview_url || "", duration_ms: track.duration_ms || 0 })} type="add" size="sm" />
                       <ShareBtn onClick={e => handleSaveOffline(e, "track", trackKey, track.name, track.artist || album.artist, album.source, "", album.cover_xl || album.cover_big || album.cover_medium)} saved={isSavedOffline(trackKey)} size="sm" />
 
                       {track.preview_url && (

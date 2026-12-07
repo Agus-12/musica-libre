@@ -1,5 +1,6 @@
 import { createClient } from "@/app/utils/supabase/server";
 import { NextResponse } from "next/server";
+import { separarDuplicados } from "@/app/utils/duplicadosPlaylist.cjs";
 
 // Playlists API
 export async function GET(req) {
@@ -57,13 +58,18 @@ export async function POST(req) {
     return NextResponse.json({ playlist: data });
   }
 
-  /* Agregar MUCHAS canciones de un jalón (guardar una playlist entera
-     de Explorar). Antes se mandaba una por una y tardaba una eternidad. */
-  if (action === "add-items") {
-    const { playlist_id, items } = body;
-    if (!playlist_id || !Array.isArray(items) || !items.length) {
+  // Las dos rutas de agregar pasan por la misma comprobación, para que
+  // canción individual y álbum completo respeten las mismas reglas.
+  if (action === "add-items" || action === "add-item") {
+    const { playlist_id } = body;
+    const items = action === "add-items" ? body.items : [body];
+    if (!playlist_id || !Array.isArray(items) || !items.length)
       return NextResponse.json({ error: "Faltan campos" }, { status: 400 });
-    }
+    const { data: playlist, error: plError } = await supabase.from("playlists")
+      .select("id, cover_url").eq("id", playlist_id).eq("user_id", user.id).maybeSingle();
+    if (plError) return NextResponse.json({ error: plError.message }, { status: 400 });
+    if (!playlist) return NextResponse.json({ error: "No tienes permiso para modificar esta playlist" }, { status: 403 });
+
     const ahora = Date.now();
     const filas = items.slice(0, 300).map((it, indice) => ({
       playlist_id,
@@ -78,50 +84,31 @@ export async function POST(req) {
     })).filter(f => f.item_id && f.name);
     if (!filas.length) return NextResponse.json({ error: "Sin canciones válidas" }, { status: 400 });
 
-    const { data, error } = await supabase.from("playlist_items").insert(filas).select("id");
+    // Supabase suele limitar cada respuesta a 1000 filas: recorrer todas
+    // para no dejar de detectar duplicados en playlists grandes.
+    const existentes = [];
+    const pagina = 500;
+    for (let desde = 0; ; desde += pagina) {
+      const { data, error } = await supabase.from("playlist_items")
+        .select("item_type,item_id,name,artist,source").eq("playlist_id", playlist_id)
+        .order("id").range(desde, desde + pagina - 1);
+      if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+      existentes.push(...(data || []));
+      if (!data || data.length < pagina) break;
+    }
+    const { aceptados, duplicados } = separarDuplicados(existentes, filas);
+    if (!aceptados.length) return NextResponse.json(action === "add-item"
+      ? { item: null, duplicado: true }
+      : { agregados: 0, duplicados: duplicados.length });
+
+    const { data, error } = await supabase.from("playlist_items").insert(aceptados).select();
     if (error) return NextResponse.json({ error: error.message }, { status: 400 });
-
-    await supabase.from("playlists").update({ updated_at: new Date().toISOString() }).eq("id", playlist_id);
-    const cover = filas.find(f => f.cover_url)?.cover_url;
-    if (cover) {
-      const { data: pl } = await supabase.from("playlists").select("cover_url").eq("id", playlist_id).single();
-      if (pl && !pl.cover_url) await supabase.from("playlists").update({ cover_url: cover }).eq("id", playlist_id);
-    }
-    return NextResponse.json({ agregados: (data || []).length });
-  }
-
-  // Add item to playlist
-  if (action === "add-item") {
-    const { playlist_id, item_type, item_id, name, artist, cover_url, source, extra_data } = body;
-    if (!playlist_id || !item_type || !item_id || !name) {
-      return NextResponse.json({ error: "Faltan campos" }, { status: 400 });
-    }
-
-    const { data, error } = await supabase.from("playlist_items").insert({
-      playlist_id,
-      item_type,
-      item_id,
-      name,
-      artist: artist || "",
-      cover_url: cover_url || "",
-      source: source || "deezer",
-      extra_data: extra_data || {},
-    }).select().single();
-
-    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
-
-    // Update playlist timestamp
-    await supabase.from("playlists").update({ updated_at: new Date().toISOString() }).eq("id", playlist_id);
-
-    // Set playlist cover if it doesn't have one
-    if (cover_url) {
-      const { data: pl } = await supabase.from("playlists").select("cover_url").eq("id", playlist_id).single();
-      if (pl && !pl.cover_url) {
-        await supabase.from("playlists").update({ cover_url }).eq("id", playlist_id);
-      }
-    }
-
-    return NextResponse.json({ item: data });
+    await supabase.from("playlists").update({ updated_at: new Date().toISOString() }).eq("id", playlist_id).eq("user_id", user.id);
+    const cover = aceptados.find(f => f.cover_url)?.cover_url;
+    if (cover && !playlist.cover_url) await supabase.from("playlists").update({ cover_url: cover }).eq("id", playlist_id).eq("user_id", user.id);
+    return NextResponse.json(action === "add-item"
+      ? { item: data?.[0] || null, duplicado: false }
+      : { agregados: (data || []).length, duplicados: duplicados.length });
   }
 
   // Update playlist

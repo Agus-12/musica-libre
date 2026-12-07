@@ -8,7 +8,7 @@ function Ico({ d, size = 16 }) {
 }
 
 export default function AddToPlaylistModal({ item, onClose }) {
-  const { playlists, createPlaylist, addToPlaylist, loadPlaylists } = useUser();
+  const { playlists, createPlaylist, loadPlaylists } = useUser();
   const [showNew, setShowNew] = useState(playlists.length === 0);
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
@@ -28,18 +28,16 @@ export default function AddToPlaylistModal({ item, onClose }) {
   }
 
   async function agregar(playlistId, pistas) {
-    if (!pistas) {
-      const ok = await addToPlaylist(playlistId, item.item_type, item.item_id, item.name, item.artist, item.cover_url, item.source);
-      if (!ok) throw new Error("No se pudo agregar la canción. Inténtalo de nuevo.");
-      return 1;
-    }
+    const items = pistas || [{ ...item, extra_data: item.extra_data || {} }];
     const res = await fetch("/api/playlists", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "add-items", playlist_id: playlistId, items: pistas, ordenar_items: true }),
+      body: JSON.stringify({ action: "add-items", playlist_id: playlistId, items, ordenar_items: Boolean(pistas) }),
     });
     const data = await res.json();
-    if (!res.ok || data.agregados !== pistas.length) throw new Error(data.error || "No se pudieron agregar todas las canciones.");
-    return data.agregados;
+    if (!res.ok) throw new Error(data.error || "No se pudieron agregar las canciones.");
+    if (Number(data.agregados) + Number(data.duplicados || 0) !== items.length)
+      throw new Error("No se pudieron procesar todas las canciones.");
+    return { cantidad: data.agregados, duplicados: data.duplicados || 0 };
   }
 
   async function handleAdd(playlistId, playlistName) {
@@ -47,8 +45,8 @@ export default function AddToPlaylistModal({ item, onClose }) {
     setLoading(true); setError("");
     try {
       const pistas = await prepararAlbum();
-      const cantidad = await agregar(playlistId, pistas);
-      setAdded({ name: playlistName, cantidad, album: Boolean(pistas) });
+      const resultado = await agregar(playlistId, pistas);
+      setAdded({ name: playlistName, ...resultado, album: Boolean(pistas) });
       await loadPlaylists();
     } catch (e) { setError(e.message || "Error de conexión. Inténtalo de nuevo."); }
     finally { setLoading(false); }
@@ -66,8 +64,8 @@ export default function AddToPlaylistModal({ item, onClose }) {
         await loadPlaylists();
         throw new Error("No se pudo crear la playlist. Revisa tu conexión.");
       }
-      const cantidad = await agregar(pl.id, pistas);
-      setAdded({ name: pl.name, cantidad, album: Boolean(pistas) });
+      const resultado = await agregar(pl.id, pistas);
+      setAdded({ name: pl.name, ...resultado, album: Boolean(pistas) });
       await loadPlaylists();
     } catch (e) {
       if (pl && !String(pl.id).startsWith("temp-")) {
@@ -90,8 +88,9 @@ export default function AddToPlaylistModal({ item, onClose }) {
 
         {added ? (
           <div style={{ textAlign: "center", padding: 20 }}>
-            <div style={{ fontSize: "2em", marginBottom: 10, color: "#22c55e", fontWeight: 800 }}>✓</div>
-            <p style={{ color: "#22c55e" }}>{added.album ? `${added.cantidad} canciones agregadas` : "Canción agregada"} a &quot;{added.name}&quot;</p>
+            <div style={{ fontSize: "2em", marginBottom: 10, color: added.cantidad ? "#22c55e" : "var(--text3)", fontWeight: 800 }}>{added.cantidad ? "✓" : "i"}</div>
+            <p style={{ color: added.cantidad ? "#22c55e" : "var(--text3)" }}>{added.cantidad ? (added.album ? `${added.cantidad} canciones agregadas a "${added.name}"` : `Canción agregada a "${added.name}"`) : (added.album ? `Estas canciones ya están en "${added.name}"` : `Esta canción ya está en "${added.name}"`)}</p>
+            {added.cantidad > 0 && added.duplicados > 0 && <p style={{ color: "var(--text3)", fontSize: "0.85em", marginTop: 6 }}>{added.duplicados} {added.duplicados === 1 ? "canción ya estaba" : "canciones ya estaban"} en la playlist y no se {added.duplicados === 1 ? "repitió" : "repitieron"}.</p>}
             <button onClick={onClose} style={{ marginTop: 10, padding: "8px 16px", borderRadius: 8, border: "none", background: "var(--accent)", color: "#fff", cursor: "pointer" }}>OK</button>
           </div>
         ) : (

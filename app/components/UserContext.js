@@ -262,7 +262,8 @@ export function UserProvider({ children }) {
           source: source || "deezer",
         }),
       });
-      return res.ok;
+      const data = await res.json().catch(() => ({}));
+      return res.ok && !data.duplicado;
     } catch { return false; }
   }
 
