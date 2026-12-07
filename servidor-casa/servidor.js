@@ -394,6 +394,26 @@ const fallosRecientes = new Map();
 let ytdlpCache = { ts: 0, ok: false, version: null };
 let ytdlpUltimaBuena = null;   // última versión que SÍ respondió
 let ytdlpDiagnostico = null;   // solo códigos, nunca stderr ni variables de entorno
+let ytdlpChequeando = false;
+
+// No demorar /salud mientras yt-dlp arranca: Vercel solo espera 8 s.
+// Un único chequeo en paralelo evita saturar la Mac con peticiones simultáneas.
+function solicitarChequeoYtdlp() {
+  const vigente = Date.now() - ytdlpCache.ts <= (ytdlpCache.ok ? 10 * 60 * 1000 : 60 * 1000);
+  if (vigente || ytdlpChequeando) return;
+  ytdlpChequeando = true;
+  correr("yt-dlp", ["--version"], 30000).then(v => {
+    ytdlpUltimaBuena = v;
+    ytdlpDiagnostico = null;
+    ytdlpCache = { ts: Date.now(), ok: true, version: v };
+  }).catch(e => {
+    const codigo = typeof e.code === "number" ? e.code :
+      (typeof e.code === "string" && /^E[A-Z0-9_]{1,30}$/.test(e.code) ? e.code : null);
+    const senal = typeof e.signal === "string" && /^SIG[A-Z0-9]{1,12}$/.test(e.signal) ? e.signal : null;
+    ytdlpDiagnostico = { codigo, senal, tiempo_agotado: Boolean(e.killed) };
+    ytdlpCache = { ts: Date.now(), ok: Boolean(ytdlpUltimaBuena), version: ytdlpUltimaBuena };
+  }).finally(() => { ytdlpChequeando = false; });
+}
 
 function enlazarAlias(archivo, alias) {
   if (!archivo || !alias) return;
@@ -775,30 +795,7 @@ const servidor = http.createServer(async (req, res) => {
 
   // ── /salud: para saber si el servidor está vivo ──
   if (ruta === "/salud") {
-    /* La versión de yt-dlp se cachea 10 min: ejecutar el binario en cada
-       consulta tarda segundos cuando la Mac está ocupada descargando, y
-       eso hacía que Vercel creyera que el servidor estaba caído. */
-    /* Si el último chequeo FALLÓ, reintentamos al minuto (no en 10):
-       cuando la Mac anda ocupada bajando, `yt-dlp --version` se tarda
-       y el false cacheado dejaba las descargas muertas 10 minutos. */
-    const vencido = Date.now() - ytdlpCache.ts > (ytdlpCache.ok ? 10 * 60 * 1000 : 60 * 1000);
-    if (vencido) {
-      try {
-        const v = await correr("yt-dlp", ["--version"], 8000);
-        ytdlpUltimaBuena = v;
-        ytdlpDiagnostico = null;
-        ytdlpCache = { ts: Date.now(), ok: true, version: v };
-      } catch (e) {
-        const codigo = typeof e.code === "number" ? e.code :
-          (typeof e.code === "string" && /^E[A-Z0-9_]{1,30}$/.test(e.code) ? e.code : null);
-        const senal = typeof e.signal === "string" && /^SIG[A-Z0-9]{1,12}$/.test(e.signal) ? e.signal : null;
-        ytdlpDiagnostico = { codigo, senal, tiempo_agotado: Boolean(e.killed) };
-        /* ¿Falló el chequeo pero ANTES sí funcionaba? La Mac solo está
-           ocupada: seguimos reportando la última versión buena. Solo
-           decimos false si yt-dlp NUNCA ha respondido desde el arranque. */
-        ytdlpCache = { ts: Date.now(), ok: Boolean(ytdlpUltimaBuena), version: ytdlpUltimaBuena };
-      }
-    }
+    solicitarChequeoYtdlp();
     const ytdlp = ytdlpCache.ok, version = ytdlpCache.version;
     let guardadas = 0, mb = 0;
     const vistos = new Set();
@@ -812,7 +809,7 @@ const servidor = http.createServer(async (req, res) => {
       } catch {}
     }
     return json(res, 200, {
-      ok: true, ytdlp, version, ytdlp_diagnostico: ytdlpDiagnostico,
+      ok: true, ytdlp, version, ytdlp_verificando: ytdlpChequeando, ytdlp_diagnostico: ytdlpDiagnostico,
       servidor: "2026-08-24a", carpeta: carpetaActiva(),
       carpeta_principal: CARPETA_PRINCIPAL,
       carpeta_respaldo: CARPETA_RESPALDO || null,
