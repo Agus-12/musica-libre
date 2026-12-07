@@ -2795,8 +2795,10 @@ export default function ProfilePage() {
 
       {/* ── Vista EXPLORAR: la página de música embebida (mismo player) ── */}
       {vista === "explorar" && conexionLista && (enLinea ? <Explorar /> : (
-        <div role="status" style={{margin:"28px auto",padding:"22px",maxWidth:480,textAlign:"center",borderRadius:14,background:"var(--panel)",border:"1px solid var(--border)",color:"var(--text3)",fontSize:"0.95em"}}>
-          Explorar no está disponible en modo offline.
+        <div style={{minHeight:hp?"calc(100dvh - 191px - env(safe-area-inset-top) - env(safe-area-inset-bottom))":"calc(100dvh - 76px - env(safe-area-inset-top) - env(safe-area-inset-bottom))",padding:"20px",boxSizing:"border-box",display:"flex",alignItems:"center",justifyContent:"center"}}>
+          <div role="status" style={{width:"min(260px, 100%)",aspectRatio:"1 / 1",boxSizing:"border-box",padding:"24px",display:"flex",alignItems:"center",justifyContent:"center",textAlign:"center",borderRadius:10,background:"var(--panel)",border:"1px solid var(--border)",color:"var(--text3)",fontSize:"0.95em",fontWeight:600,lineHeight:1.5}}>
+            Explorar no está disponible en modo offline.
+          </div>
         </div>
       ))}
 
