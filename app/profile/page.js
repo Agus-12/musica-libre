@@ -2323,11 +2323,13 @@ export default function ProfilePage() {
     const cambiar = (destino) => {
       if (tab !== destino) { setTab(destino); setSelectedPlaylist(null); try { window.scrollTo(0, 0); } catch {} }
     };
-    const boton = (destino) => ({...SM,background:tab===destino?(destino==="downloads"?"#22c55e":"var(--accent)"):"var(--panel)",color:tab===destino?"#fff":"var(--text3)",padding:"8px 9px",fontSize:"0.78em",display:"flex",alignItems:"center",gap:6,whiteSpace:"nowrap",flexShrink:0});
+    const boton = (destino) => {
+      const activo = tab === destino || (destino === "favorites" && tab === "stats");
+      return {...SM,background:activo?(destino==="downloads"?"#22c55e":"var(--accent)"):"var(--panel)",color:activo?"#fff":"var(--text3)",padding:"8px 9px",fontSize:"0.78em",display:"flex",alignItems:"center",gap:6,whiteSpace:"nowrap",flexShrink:0};
+    };
     return <div style={{display:"flex",gap:6,overflowX:"auto",scrollbarWidth:"none"}}>
       <button onClick={()=>cambiar("downloads")} style={boton("downloads")}><Ico d={<><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></>} size={14} stroke="currentColor"/> Descargadas ({downloadedMusic.length})</button>
       <button onClick={()=>cambiar("favorites")} style={boton("favorites")}><Ico d={<path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/>} size={14} fill="currentColor" stroke="currentColor"/> Toda mi música</button>
-      <button onClick={()=>cambiar("stats")} style={boton("stats")}><Ico d={<><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></>} size={14} stroke="currentColor"/> Stats</button>
     </div>;
   }
 
@@ -2757,6 +2759,16 @@ export default function ProfilePage() {
         <h1 style={{fontSize:"1.25em",fontWeight:800,marginBottom:14,color:"var(--text-strong)"}}>Mis playlists</h1>
       )}
 
+      {/* Secciones de Toda mi música, disponibles también al ver Stats. */}
+      {vista === "musica" && (tab === "favorites" || tab === "stats") && (
+        <div style={{display:"grid",gridTemplateColumns:"repeat(4,minmax(0,1fr))",gap:6,marginBottom:15,maxWidth:520}}>
+          {[["album","Álbumes",gruposMusica.albumes.length],["artist","Artistas",gruposMusica.artistas.length],["track","Canciones",biblioteca.length],["stats","Stats",null]].map(([tipo,label,n])=>{
+            const activo = tipo === "stats" ? tab === "stats" : tab === "favorites" && favType === tipo;
+            return <button key={tipo} aria-pressed={activo} onClick={()=>{setGrupoMusica(null);setBusquedaBiblioteca("");if(tipo==="stats")setTab("stats");else{setFavType(tipo);setTab("favorites");}}} style={{...SM,minWidth:0,padding:"8px 2px",fontSize:"0.72em",background:activo?"#22c55e":"var(--panel)",color:activo?"#fff":"var(--text3)",lineHeight:1.2}}><span style={{display:"block"}}>{label}</span>{n!==null && <span style={{display:"block",fontSize:"0.9em",opacity:0.8}}>{n}</span>}</button>;
+          })}
+        </div>
+      )}
+
       {/* ═══ TAB: Estadísticas ═══ */}
       {tab==="stats" && (() => {
         let st = {};
@@ -3010,7 +3022,6 @@ export default function ProfilePage() {
         return <div>
           <p style={{color:"var(--text4)",fontSize:"0.76em",marginBottom:10}}>Tus corazones y las descargas de este dispositivo, juntos sin cambiar tus favoritos.</p>
           <button onClick={descargarFaltantesBiblioteca} disabled={guardandoFaltantes || !faltantes} style={{display:"inline-flex",alignItems:"center",gap:7,padding:"10px 14px",borderRadius:10,border:"none",background:faltantes?"#22c55e":"var(--panel2)",color:faltantes?"#fff":"var(--text4)",fontWeight:800,fontSize:"0.8em",cursor:faltantes?"pointer":"default",marginBottom:14}}><Ico d={<><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></>} size={15} stroke="currentColor"/>{guardandoFaltantes?"Preparando...":faltantes?`Descargar las que faltan (${faltantes})`:preparando?`${preparando} en cola de descarga`:"Todas disponibles sin conexión"}</button>
-          <div style={{display:"flex",gap:6,marginBottom:15,flexWrap:"wrap"}}>{[["album","Álbumes",gruposMusica.albumes.length],["artist","Artistas",gruposMusica.artistas.length],["track","Canciones",biblioteca.length]].map(([t,label,n])=><button key={t} onClick={()=>{setFavType(t);setGrupoMusica(null);setBusquedaBiblioteca("");}} style={{...SM,background:favType===t?"#22c55e":"var(--panel)",color:favType===t?"#fff":"var(--text3)"}}>{label} ({n})</button>)}</div>
           <div style={{position:"relative",marginBottom:12}}>
             <span style={{position:"absolute",left:12,top:"50%",transform:"translateY(-50%)",display:"flex",pointerEvents:"none"}}><Ico d={<><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></>} size={15} stroke="var(--text4)"/></span>
             <input value={busquedaBiblioteca} onChange={e=>setBusquedaBiblioteca(e.target.value)} aria-label="Buscar en toda mi música" placeholder={grupo?"Buscar canción...":favType==="album"?"Buscar álbum o artista...":favType==="artist"?"Buscar artista...":"Buscar canción o artista..."} style={{width:"100%",boxSizing:"border-box",padding:"11px 36px",borderRadius:10,border:"1px solid var(--border)",background:"var(--panel2)",color:"var(--text)",fontSize:"0.9em",outline:"none"}}/>
