@@ -281,7 +281,10 @@ async function manejarGET(req) {
           conteo.set(n, (conteo.get(n) || 0) + 1);
         }
       }
-      const similares = [...conteo.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n).slice(0, 6);
+      const listaSimilares = [...conteo.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n);
+      const variante = Math.max(0, parseInt(p.get("variante") || "0", 10) || 0);
+      const offset = listaSimilares.length ? variante % listaSimilares.length : 0;
+      const similares = [...listaSimilares.slice(offset), ...listaSimilares.slice(0, offset)].slice(0, 6);
 
       // 3. Un álbum reciente de cada artista similar (iTunes, en paralelo)
       const porArtista = await Promise.all(similares.map(async (nombre) => {

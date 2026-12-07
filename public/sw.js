@@ -110,6 +110,15 @@ self.addEventListener('fetch', (event) => {
 
   // API requests
   if (url.pathname.startsWith('/api/')) {
+    /* Top México maneja su propia copia con fecha en la pantalla. La red
+       debe ser real para distinguir una copia guardada de una consulta nueva. */
+    if (url.pathname === '/api/top-mexico') {
+      event.respondWith((async () => {
+        if (await modoSinDatos()) return new Response(JSON.stringify({ error: 'Modo sin datos', offline: true }), { headers: { 'Content-Type': 'application/json' }, status: 503 });
+        return fetch(request).catch(() => new Response(JSON.stringify({ error: 'Sin conexión', offline: true }), { headers: { 'Content-Type': 'application/json' }, status: 503 }));
+      })());
+      return;
+    }
     /* download-mp3 NUNCA se cachea: es el polling de descargas y una
        respuesta vieja ("pendiente") rompería el estado real. */
     if (url.pathname.startsWith('/api/download-mp3')) {

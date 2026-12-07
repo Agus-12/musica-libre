@@ -4,6 +4,7 @@ import { useUser } from "../components/UserContext";
 import { useToast } from "../components/ToastContext";
 import AddToPlaylistModal from "../components/AddToPlaylistModal";
 import { useDownloads } from "../components/DownloadManager";
+import paraTi from "../utils/para-ti.cjs";
 
 // Iconos SVG (mismo trazo de línea que el resto de la app)
 function Ico({ d, size = 16, fill = "none", stroke = "currentColor", sw = 2 }) {
@@ -62,6 +63,10 @@ export default function SpotifyPage() {
   const [downloading, setDownloading] = useState("");
   const [charts, setCharts] = useState(null);
   const [chartsLoading, setChartsLoading] = useState(true);
+  const [topMexico, setTopMexico] = useState(null);
+  const [topGuardado, setTopGuardado] = useState(false);
+  const [topCargando, setTopCargando] = useState(true);
+  const [recVersion, setRecVersion] = useState(0);
   const [playingTrack, setPlayingTrack] = useState(null);
   /* Mini-reproductor de la sección Música */
   const [nowPlaying, setNowPlaying] = useState(null);   // {key,name,artist,cover}
@@ -161,6 +166,7 @@ export default function SpotifyPage() {
       return;
     }
     loadCharts();
+    loadTopMexico();
     const params = new URLSearchParams(window.location.search);
     const albumId = params.get("album");
     const artistId = params.get("artist");
@@ -328,26 +334,21 @@ export default function SpotifyPage() {
   const [recs, setRecs] = useState(null);
   const [recsDe, setRecsDe] = useState([]);
   useEffect(() => {
+    let active = true;
     try {
-      const conteo = new Map();
-      const sumar = (nombre, peso) => {
-        const n = (nombre || "").trim();
-        if (!n) return;
-        conteo.set(n, (conteo.get(n) || 0) + peso);
-      };
-      // Favoritos (los más nuevos pesan más)
-      (favorites || []).forEach((f, i) => sumar(f.artist || (f.item_type === "artist" ? f.name : ""), 2 + Math.max(0, 10 - i) * 0.1));
-      // Descargas
       const mp3s = JSON.parse(localStorage.getItem("ml_mp3") || "{}");
-      for (const e of Object.values(mp3s)) if (e && e.artist) sumar(e.artist, 3);
-      const semillas = [...conteo.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n).slice(0, 3);
+      const stats = JSON.parse(localStorage.getItem("aura_stats") || "{}");
+      const dia = Math.floor(Date.now() / 86400000);
+      const semillas = paraTi.semillasParaTi(favorites, mp3s, stats, dia + recVersion);
       if (!semillas.length) { setRecs(null); return; }
-      fetch("/api/music?action=recomendaciones&artistas=" + encodeURIComponent(semillas.join(",")))
-        .then(r => r.json())
-        .then(d => { setRecs(d.albums || []); setRecsDe(d.similares || []); })
-        .catch(() => setRecs(null));
+      const url = "/api/music?action=recomendaciones&artistas=" + encodeURIComponent(semillas.join(",")) + "&variante=" + (dia + recVersion) + "&v=" + (recVersion ? Date.now() : dia);
+      fetch(url).then(r => { if (!r.ok) throw new Error(); return r.json(); })
+        .then(d => { if (active) { setRecs(d.albums || []); setRecsDe(d.basado_en || []); } })
+        .catch(() => { if (active) setRecs(null); });
     } catch { setRecs(null); }
-  }, [favorites]);
+    return () => { active = false; };
+  }, [favorites, recVersion]);
+
 
   // Single audio element for previews
   useEffect(() => {
@@ -533,6 +534,24 @@ export default function SpotifyPage() {
         navigator.mediaSession.playbackState = "playing";
       }
     }).catch(() => {});
+  }
+
+  async function loadTopMexico() {
+    setTopCargando(true);
+    let respaldo = null;
+    try { respaldo = JSON.parse(localStorage.getItem("aura_top_mexico") || "null"); } catch {}
+    try {
+      const res = await fetch("/api/top-mexico", { cache: "no-store" });
+      if (!res.ok) throw new Error();
+      const d = await res.json();
+      if (!d.momento?.length || !d.consultado) throw new Error();
+      setTopMexico(d);
+      setTopGuardado(!navigator.onLine || Date.now() - Date.parse(d.consultado) > 86400000);
+      try { localStorage.setItem("aura_top_mexico", JSON.stringify(d)); } catch {}
+    } catch {
+      setTopMexico(respaldo?.momento?.length ? respaldo : null);
+      setTopGuardado(true);
+    } finally { setTopCargando(false); }
   }
 
   async function loadCharts(refrescar) {
@@ -926,7 +945,7 @@ export default function SpotifyPage() {
             </div>
             <div style={{ color: "var(--text4)", fontSize: "0.85em", marginTop: 2 }}>{(typeof window !== "undefined" && localStorage.getItem("aura_sin_datos") === "1") ? "Modo sin datos activo · usando lo descargado" : "Esto está sonando hoy"}</div>
             </div>
-            <button onClick={() => loadCharts(true)} title="Refrescar el feed" disabled={chartsLoading} style={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: "50%", width: 40, height: 40, cursor: chartsLoading ? "default" : "pointer", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, opacity: chartsLoading ? 0.85 : 1 }}>
+            <button onClick={() => { loadCharts(true); loadTopMexico(); setRecVersion(v => v + 1); }} title="Refrescar el feed" disabled={chartsLoading} style={{ background: "var(--panel)", border: "1px solid var(--border)", borderRadius: "50%", width: 40, height: 40, cursor: chartsLoading ? "default" : "pointer", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, opacity: chartsLoading ? 0.85 : 1 }}>
               {/* Gira mientras el feed se refresca: se VE que está trabajando */}
               <span style={{ display: "flex", animation: chartsLoading ? "girar 0.7s linear infinite" : "none" }}>
                 <Ico d={<><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></>} size={17} stroke="var(--accent)" />
@@ -968,7 +987,7 @@ export default function SpotifyPage() {
           {/* Para ti: artistas del mismo estilo que lo que escuchás */}
           {recs && recs.length > 0 ? (
             <div style={{ marginBottom: 30 }}>
-              <SectionHeader icon={<Ico d={<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />} size={18} stroke="#ec4899" fill="#ec4899" />} title="Para ti" subtitle={recsDe.length ? "Porque escuchás estilos como " + recsDe.slice(0, 3).join(", ") : "Artistas de tu estilo"} />
+              <SectionHeader icon={<Ico d={<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />} size={18} stroke="#ec4899" fill="#ec4899" />} title="Para ti" subtitle={recsDe.length ? "Basado en " + recsDe.slice(0, 3).join(", ") : "Artistas de tu estilo"} />
               <HorizontalAlbumRow albums={recs} onSelect={(id, s2) => loadAlbum(id, s2 || "itunes")} onFavorite={handleFavorite} onPlaylist={handleAddToPlaylist} isFavorite={isFavorite} source="itunes" />
             </div>
           ) : favorites.length > 0 && (
@@ -983,22 +1002,25 @@ export default function SpotifyPage() {
             <div style={{ textAlign: "center", padding: 30, color: "var(--accent)" }}>Cargando recomendaciones...</div>
           ) : charts && (
             <>
-              {charts.momento?.length > 0 && (
+              {topMexico?.momento?.length > 0 ? (
                 <div style={{ marginBottom: 30 }}>
-                  <SectionHeader icon={<Ico d={<><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></>} size={18} stroke="#22c55e" />} title="Éxitos del momento" subtitle="El top mundial de hoy" />
+                  <SectionHeader icon={<Ico d={<><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></>} size={18} stroke="#22c55e" />} title="Éxitos del momento · México" subtitle={(topGuardado ? "Copia guardada · " : "") + "Spotify Top 50 México · consultado " + new Date(topMexico.consultado).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} />
                   <div style={{ display: "flex", gap: 10, overflowX: "auto", paddingBottom: 8, marginLeft: -20, marginRight: -20, paddingLeft: 20, paddingRight: 20 }}>
-                    {charts.momento.map((s, i) => (
-                      <div key={s.id} onClick={() => loadAlbum(s.album_id, "deezer", s.name)} style={{ flex: "0 0 120px", width: 120, minWidth: 0, maxWidth: 120, overflow: "hidden", cursor: "pointer" }}>
+                    {topMexico.momento.map(s => (
+                      <div key={s.id} onClick={() => { if (s.album_id) loadAlbum(s.album_id, "deezer", s.name); else { setTab("search"); search(s.name + " " + s.artist.split(",")[0]); } }} style={{ flex: "0 0 120px", width: 120, minWidth: 0, maxWidth: 120, overflow: "hidden", cursor: "pointer" }}>
                         <div style={{ position: "relative" }}>
-                          {s.cover ? <img src={s.cover} style={{ width: "100%", aspectRatio: 1, objectFit: "cover", borderRadius: 10, display: "block" }} loading="lazy" /> : <div style={{ width: "100%", aspectRatio: 1, borderRadius: 10, background: "var(--border)" }} />}
-                          <span style={{ position: "absolute", top: 6, left: 6, background: "rgba(8,10,14,0.8)", color: "#22c55e", fontWeight: 800, fontSize: "0.68em", padding: "2px 7px", borderRadius: 6 }}>#{i + 1}</span>
+                          {s.cover ? <img src={s.cover} alt="" style={{ width: "100%", aspectRatio: 1, objectFit: "cover", borderRadius: 10, display: "block" }} loading="lazy" /> : <div style={{ width: "100%", aspectRatio: 1, borderRadius: 10, background: "var(--border)" }} />}
+                          <span style={{ position: "absolute", top: 6, left: 6, background: "rgba(8,10,14,0.8)", color: "#22c55e", fontWeight: 800, fontSize: "0.68em", padding: "2px 7px", borderRadius: 6 }}>#{s.rank}</span>
                         </div>
                         <div style={{ color: "var(--text2)", fontSize: "0.78em", fontWeight: 600, marginTop: 5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{s.name}</div>
                         <div style={{ color: "var(--text4)", fontSize: "0.68em", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{s.artist}</div>
                       </div>
                     ))}
                   </div>
+                  <a href={topMexico.url} target="_blank" rel="noopener noreferrer" style={{ color: "var(--text4)", fontSize: "0.75em" }}>Ver lista completa en Spotify</a>
                 </div>
+              ) : (
+                <div style={{ marginBottom: 30, color: "var(--text4)", fontSize: "0.85em" }}>{topCargando ? "Cargando Top México..." : "Top México no disponible por ahora. Intenta refrescar."}</div>
               )}
               {charts.playlists?.length > 0 && (
                 <div style={{ marginBottom: 30 }}>
