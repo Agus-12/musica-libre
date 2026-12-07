@@ -163,9 +163,9 @@ export function DownloadProvider({ children }) {
   const enqueueAlbum = useCallback((albumName, tracks) => {
     if (!tracks || !tracks.length) return;
     setQueue(prev => {
-      const existing = new Set(prev.map(t => t.key));
+      const existing = new Set(prev.filter(t => t.status !== "done" && t.status !== "failed").map(t => String(t.key)));
       const nuevos = tracks
-        .filter(t => !existing.has(t.key))
+        .filter(t => !existing.has(String(t.key)))
         .map((t, i) => ({
           id: `dl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}_${i}`,
           key: t.key,
@@ -173,6 +173,8 @@ export function DownloadProvider({ children }) {
           artist: t.artist,
           cover: t.cover,
           duration_ms: t.duration_ms || null,
+          album_id: t.album_id || "",
+          album_name: t.album_name || "",
           /* Video EXACTO (resultados de YT Music): la Mac baja ese id
              sin volver a buscar → cero errores de "bajó otra versión". */
           video_id: t.video_id || "",
@@ -187,7 +189,8 @@ export function DownloadProvider({ children }) {
         }));
       if (nuevos.length === 0) return prev;
       ensureNotificationPermission();
-      return [...prev, ...nuevos];
+      const nuevosKeys = new Set(nuevos.map(t => String(t.key)));
+      return [...prev.filter(t => !(nuevosKeys.has(String(t.key)) && (t.status === "done" || t.status === "failed"))), ...nuevos];
     });
   }, []);
 
@@ -390,6 +393,8 @@ async function processOne(track, currentQueue, setQueue) {
       artist: (track.repair ? (previo.artist || track.artist) : (track.artist || previo.artist)) || "",
       cover: (track.repair ? (previo.cover || track.cover) : (track.cover || previo.cover)) || "",
       duration_ms: track.duration_ms || previo.duration_ms || null,
+      album_id: track.album_id || previo.album_id || "",
+      album_name: track.album_name || previo.album_name || "",
       source: track.source || previo.source || "",
       ytmusic: Boolean(track.ytmusic || previo.ytmusic || track.source === "ytmusic" || previo.source === "ytmusic"),
       /* ¿Vive solo dentro de una playlist? Reglas:

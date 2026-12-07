@@ -669,14 +669,14 @@ export default function SpotifyPage() {
       const ar = await fetch("/api/pagos/acceso", { cache: "no-store" });
       const acceso = await ar.json();
       if (ar.ok && acceso.ilimitado) {
-        await handleSaveOffline(e, itemType, itemId, name, artistName, source, "", coverUrl);
+        await handleSaveOffline(e, itemType, itemId, name, artistName, source, "", coverUrl, true, extraData);
         return;
       }
       await toggleFavorite(itemType, String(itemId), name, artistName, coverUrl, source, extraData);
       if (itemType === "album" && album?.tracks) {
-        enqueueAlbum(name, album.tracks.map((t, i) => ({ key: String(t.id || `${itemId}-${i}`), name: t.name, artist: t.artist || artistName, cover: coverUrl, duration_ms: t.duration_ms || null, online_only: true })));
+        enqueueAlbum(name, album.tracks.map((t, i) => ({ key: String(t.id || `${itemId}-${i}`), name: t.name, artist: t.artist || artistName, cover: coverUrl, duration_ms: t.duration_ms || null, source, album_id: String(itemId), album_name: name, online_only: true })));
       } else {
-        enqueueAlbum(name, [{ key: String(itemId), name, artist: artistName, cover: coverUrl, duration_ms: extraData?.duration_ms || null, online_only: true }]);
+        enqueueAlbum(name, [{ key: String(itemId), name, artist: artistName, cover: coverUrl, duration_ms: extraData?.duration_ms || null, source, album_id: extraData?.album_id || "", album_name: extraData?.album_name || "", online_only: true }]);
       }
       toast.info("Guardada en favoritos y en Descargas online", 3000);
     } catch {
@@ -690,7 +690,7 @@ export default function SpotifyPage() {
     setPlaylistModal({ item_type: itemType, item_id: String(itemId), name, artist: artistName, cover_url: coverUrl, source, extra_data: extraData || {} });
   }
 
-  async function handleSaveOffline(e, itemType, itemId, name, artistName, source, sourceUrl, coverUrl) {
+  async function handleSaveOffline(e, itemType, itemId, name, artistName, source, sourceUrl, coverUrl, marcarFavorito = false, datosFavorito = null) {
     e.stopPropagation();
     // El servidor es la autoridad; esta comprobación evita encolar una descarga bloqueada.
     try {
@@ -708,12 +708,15 @@ export default function SpotifyPage() {
     } catch {}
     // Si ya está guardado offline, solo mostrar mensaje
     if (isSavedOffline(itemId)) {
+      if (marcarFavorito && !isFavorite(itemType, String(itemId))) await toggleFavorite(itemType, String(itemId), name, artistName, coverUrl, source, datosFavorito || {});
       toast.info("Ya está disponible offline", 3000);
       return;
     }
-    // 1) Guardar en favoritos (perfil)
-    if (!isFavorite(itemType, String(itemId))) {
-      toggleFavorite(itemType, String(itemId), name, artistName, coverUrl, source);
+    // Descargar y marcar corazón son acciones distintas. Solo el botón
+    // de corazón agrega favoritos, incluso en cuentas con descarga automática.
+    if (marcarFavorito && !isFavorite(itemType, String(itemId))) {
+      const pista = itemType === "track" && album?.tracks?.find(t => String(t.id) === String(itemId) || t.name === name);
+      toggleFavorite(itemType, String(itemId), name, artistName, coverUrl, source, datosFavorito || (itemType === "track" && album ? { album_id: String(album.id), album_name: album.name || "", preview_url: pista?.preview_url || "", duration_ms: pista?.duration_ms || 0 } : {}));
     }
     // 2) Guardar portada en caché para ver sin internet
     if (coverUrl) {
@@ -732,8 +735,8 @@ export default function SpotifyPage() {
         const t = album.tracks[i];
         const tKey = String(t.id || `${itemId}-${i}`);
         // Agregar cada canción a favoritos (perfil)
-        if (!isFavorite("track", tKey)) {
-          toggleFavorite("track", tKey, t.name, t.artist || artistName, coverUrl, source, { preview_url: t.preview_url || "", album_id: String(itemId) });
+        if (marcarFavorito && !isFavorite("track", tKey)) {
+          toggleFavorite("track", tKey, t.name, t.artist || artistName, coverUrl, source, { preview_url: t.preview_url || "", album_id: String(itemId), album_name: name });
         }
         // Guardar preview de audio en caché
         if (t.preview_url) {
@@ -769,7 +772,7 @@ export default function SpotifyPage() {
     // Guardar metadata del item principal en localStorage
     try {
       const saved = JSON.parse(localStorage.getItem("ml_offline") || "{}");
-      const entry = { name, artist: artistName, cover_url: coverUrl, source, source_url: sourceUrl, saved_at: Date.now() };
+      const entry = { name, artist: artistName, cover_url: coverUrl, source, source_url: sourceUrl, saved_at: Date.now(), ...(itemType === "track" && album ? { album_id: String(album.id), album_name: album.name } : {}) };
       // Si es álbum, guardar los IDs de las canciones para poder eliminarlas después
       if (itemType === "album" && album?.tracks) {
         entry.track_ids = album.tracks.map((t, i) => String(t.id || `${itemId}-${i}`));
@@ -779,10 +782,10 @@ export default function SpotifyPage() {
     } catch {}
     // Descargar el audio completo solo al pulsar el botón de descarga.
     if (itemType === "album" && album?.tracks) {
-      enqueueAlbum(name, album.tracks.map((t, i) => ({ key: String(t.id || `${itemId}-${i}`), name: t.name, artist: t.artist || artistName, cover: coverUrl, duration_ms: t.duration_ms || null })));
+      enqueueAlbum(name, album.tracks.map((t, i) => ({ key: String(t.id || `${itemId}-${i}`), name: t.name, artist: t.artist || artistName, cover: coverUrl, duration_ms: t.duration_ms || null, source, album_id: String(itemId), album_name: name })));
     } else {
       const track = album?.tracks?.find(t => String(t.id) === String(itemId) || t.name === name);
-      enqueueAlbum(name, [{ key: String(itemId), name, artist: artistName, cover: coverUrl, duration_ms: track?.duration_ms || null }]);
+      enqueueAlbum(name, [{ key: String(itemId), name, artist: artistName, cover: coverUrl, duration_ms: track?.duration_ms || null, source, album_id: album?.id || "", album_name: album?.name || "" }]);
     }
     const msg = itemType === "album" ? "Descargando álbum para usarlo offline" : "Descargando para usarla offline";
     toast.success(msg, 4000);
@@ -1255,7 +1258,7 @@ export default function SpotifyPage() {
                         {track.artist && track.artist !== album.artist && <div onClick={(e)=>{e.stopPropagation();abrirArtistaNombre(track.artist)}} title="Ver artista" style={{ color: "#22c55e", fontSize: "0.75em", cursor:"pointer" }}>{track.artist}</div>}
                       </div>
                       {track.duration && <span style={{ color: "var(--text5)", fontSize: "0.82em", flexShrink: 0 }}>{track.duration}</span>}
-                      <ActionBtn active={isFavorite("track", trackKey)} onClick={e => handleFavorite(e, "track", trackKey, track.name, track.artist || album.artist, album.cover_xl || album.cover_big || album.cover_medium, album.source, { preview_url: track.preview_url || "", album_id: album.id || "", duration_ms: track.duration_ms || 0 })} type="fav" size="sm" />
+                      <ActionBtn active={isFavorite("track", trackKey)} onClick={e => handleFavorite(e, "track", trackKey, track.name, track.artist || album.artist, album.cover_xl || album.cover_big || album.cover_medium, album.source, { preview_url: track.preview_url || "", album_id: album.id || "", album_name: album.name || "", duration_ms: track.duration_ms || 0 })} type="fav" size="sm" />
                       <ActionBtn active={false} onClick={e => handleAddToPlaylist(e, "track", trackKey, track.name, track.artist || album.artist, album.cover_xl || album.cover_big || album.cover_medium, album.source, { album_id: album.id || "", preview_url: track.preview_url || "", duration_ms: track.duration_ms || 0 })} type="add" size="sm" />
                       <ShareBtn onClick={e => handleSaveOffline(e, "track", trackKey, track.name, track.artist || album.artist, album.source, "", album.cover_xl || album.cover_big || album.cover_medium)} saved={isSavedOffline(trackKey)} size="sm" />
 

@@ -5,6 +5,7 @@ import { useToast } from "../components/ToastContext";
 import { useDownloads } from "../components/DownloadManager";
 import Explorar from "../spotify/page";
 import { buscarEnPlaylist } from "../utils/buscarPlaylist.cjs";
+import { crearBiblioteca, agruparBiblioteca } from "../utils/biblioteca.cjs";
 import { aliasesDe, gruposAliasLocales, LIMITE_FREE, unicasOfflineLocales } from "../utils/offlineCupo";
 import { marcarRechazada, rechazadasDe, estaVerificadaLocal, marcarVerificadaLocal, listarVerificadasLocales } from "../utils/versionesRechazadas";
 
@@ -72,6 +73,9 @@ export default function ProfilePage() {
   const [borrandoCuenta, setBorrandoCuenta] = useState(false);
   const [tab, setTab] = useState("downloads");
   const [favType, setFavType] = useState("album");
+  const [grupoMusica, setGrupoMusica] = useState(null);
+  const [infoAlbumes, setInfoAlbumes] = useState({});
+  const [guardandoFaltantes, setGuardandoFaltantes] = useState(false);
   const [selectedPlaylist, setSelectedPlaylist] = useState(null);
   const [playlistItems, setPlaylistItems] = useState([]);
   const [busquedaPlaylist, setBusquedaPlaylist] = useState("");
@@ -193,6 +197,7 @@ export default function ProfilePage() {
   const seekingRef = useRef(false);       // espejo de `seeking` para los eventos
   const [isOnline, setIsOnline] = useState(true);
   const [downloadedMusic, setDownloadedMusic] = useState([]);
+  const [audiosLocales, setAudiosLocales] = useState({});
 
   // Arrastre de la barra de progreso estilo iTunes
   const [seeking, setSeeking] = useState(false);
@@ -1110,7 +1115,16 @@ export default function ProfilePage() {
         }
       } catch {}
       const items = [];
+      const localesComprobados = {};
       for (const [key, entry] of Object.entries(mp3s)) {
+        if (!entry) continue;
+        let urlLocal = entry.audio_url || "";
+        if (urlLocal && cacheUrls) {
+          let normalizada = urlLocal;
+          try { normalizada = new URL(urlLocal, window.location.href).href; } catch {}
+          if (!cacheUrls.has(normalizada)) urlLocal = "";
+        }
+        localesComprobados[key] = { ...entry, audio_url: urlLocal };
         // "Descargadas" significa audio completo guardado en este dispositivo.
         // Las entradas que solo tienen video_id son intentos o reproducción
         // por YouTube y no deben contarse como descargas offline.
@@ -1145,7 +1159,7 @@ export default function ProfilePage() {
           const fm = favorites.find(f => [String(f.item_id), (f.artist+" "+f.name).trim(), (f.name+" "+f.artist).trim(), f.name.trim()].includes(key));
           if (fm) { coverUrl = fm.cover_url || ""; artistName = fm.artist || ""; trackName = fm.name || trackName; }
         }
-        items.push({ key, title: trackName, artist: artistName, cover_url: coverUrl, video_id: entry.video_id || "", audio_url: entry.audio_url || "", apple_url: entry.apple_url || "", method: entry.method || (entry.video_id ? "youtube" : "apple"), online_only: Boolean(entry.online_only), duration_ms: entry.duration_ms || null, saved_at: entry.saved_at || 0, source: entry.source || "", ytmusic: Boolean(entry.ytmusic || entry.source === "ytmusic") });
+        items.push({ key, title: trackName, artist: artistName, cover_url: coverUrl, video_id: entry.video_id || "", audio_url: entry.audio_url || "", apple_url: entry.apple_url || "", method: entry.method || (entry.video_id ? "youtube" : "apple"), online_only: Boolean(entry.online_only), duration_ms: entry.duration_ms || null, saved_at: entry.saved_at || 0, album_id: entry.album_id || oe?.album_id || (/^([0-9]+)-[0-9]+$/.exec(key)?.[1] || ""), album_name: entry.album_name || oe?.album_name || "", source: entry.source || oe?.source || "", ytmusic: Boolean(entry.ytmusic || entry.source === "ytmusic") });
       }
 
       /* Cada canción se guarda con DOS claves ("artista titulo" y el id de la
@@ -1164,14 +1178,15 @@ export default function ProfilePage() {
         if (!prev) {
           grupos.set(id, { ...it, keys: [it.key] });
         } else {
-          prev.keys.push(it.key);
-          // Nos quedamos con los datos más completos entre las dos entradas
+          const keys = [...prev.keys, it.key];
+          // Un alias puede guardar el ID del álbum aunque otro tenga la
+          // mejor portada. Conservar ambos, sin perder metadatos antiguos.
           const puntaje = (x) => (x.cover_url ? 2 : 0) + (x.artist ? 1 : 0);
-          if (puntaje(it) > puntaje(prev)) {
-            const keys = prev.keys;
-            grupos.set(id, { ...it, keys });
-          }
-          prev.saved_at = Math.max(prev.saved_at, it.saved_at);
+          const mejor = puntaje(it) > puntaje(prev) ? { ...it } : { ...prev };
+          mejor.keys = keys;
+          mejor.saved_at = Math.max(prev.saved_at, it.saved_at);
+          for (const campo of ["album_id", "album_name", "source"]) mejor[campo] = mejor[campo] || prev[campo] || it[campo] || "";
+          grupos.set(id, mejor);
         }
       }
 
@@ -1182,11 +1197,90 @@ export default function ProfilePage() {
         if (aOff !== bOff) return aOff - bOff;
         return b.saved_at - a.saved_at;
       });
+      setAudiosLocales(localesComprobados);
       setDownloadedMusic(unicos);
-    } catch { setDownloadedMusic([]); }
+    } catch { setDownloadedMusic([]); setAudiosLocales({}); }
   }
 
   useEffect(() => { refreshDownloads(); }, [favorites, queue]);
+
+  // Vista unificada: no escribe favoritos ni modifica los corazones.
+  const biblioteca = useMemo(() => crearBiblioteca(favorites, downloadedMusic, audiosLocales), [favorites, downloadedMusic, audiosLocales]);
+  const gruposMusica = useMemo(() => agruparBiblioteca(biblioteca, favorites, infoAlbumes), [biblioteca, favorites, infoAlbumes]);
+  const faltantesBiblioteca = useMemo(() => {
+    const activos = queue.filter(t => t.status === "pending" || t.status === "downloading");
+    return biblioteca.filter(t => !t.audio_url && !activos.some(q => String(q.key) === String(t.key) || ((q.name||"").trim().toLowerCase() === (t.title||"").trim().toLowerCase() && (q.artist||"").trim().toLowerCase() === (t.artist||"").trim().toLowerCase())));
+  }, [biblioteca, queue]);
+  const pendientesAlbumes = gruposMusica.albumes.filter(a => a.id && a.name === "Álbum por identificar" && (a.source === "itunes" || a.source === "deezer"));
+  const clavePendientesAlbumes = pendientesAlbumes.map(a => a.key).sort().join("|");
+  useEffect(() => {
+    try { setInfoAlbumes(JSON.parse(localStorage.getItem("aura_info_albumes_v1") || "{}")); } catch {}
+  }, []);
+  useEffect(() => {
+    if (tab !== "favorites" || favType !== "album" || !clavePendientesAlbumes || !enLinea) return;
+    let cancelado = false;
+    const pendientes = pendientesAlbumes.slice();
+    const encontrados = {};
+    async function trabajador() {
+      while (!cancelado && pendientes.length) {
+        const a = pendientes.shift();
+        try {
+          const action = a.source === "deezer" ? "album" : "lookup";
+          const r = await fetch(`/api/music?action=${action}&id=${encodeURIComponent(a.id)}&source=${a.source}&v=4`);
+          const d = await r.json();
+          // No atribuir un álbum distinto si el catálogo devolvió un rescate.
+          if (r.ok && d.name && String(d.id) === String(a.id) && d.source === a.source)
+            encontrados[a.key] = {name:d.name,artist:d.artist||"",cover_url:d.cover_big||d.cover_medium||""};
+        } catch {}
+      }
+    }
+    Promise.all([trabajador(),trabajador(),trabajador()]).then(() => {
+      if (cancelado || !Object.keys(encontrados).length) return;
+      setInfoAlbumes(prev => { const siguiente={...prev,...encontrados}; try {localStorage.setItem("aura_info_albumes_v1",JSON.stringify(siguiente));}catch{} return siguiente; });
+    });
+    return () => { cancelado = true; };
+  }, [tab, favType, clavePendientesAlbumes, enLinea]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function descargarFaltantesBiblioteca() {
+    if (guardandoFaltantes) return;
+    if (!enLinea) { toast.warning("Necesitas conexión para descargar canciones.", 3000); return; }
+    const activos = queue.filter(t => t.status === "pending" || t.status === "downloading");
+    const faltantes = faltantesBiblioteca;
+    if (!faltantes.length) { toast.info("No hay canciones pendientes de descargar.", 3000); return; }
+    setGuardandoFaltantes(true);
+    try {
+      const r = await fetch("/api/pagos/acceso", { cache:"no-store" });
+      const acceso = await r.json();
+      if (!r.ok) throw new Error("No se pudo consultar el espacio disponible.");
+      let disponibles = Infinity;
+      if (!acceso.ilimitado) {
+        const locales = Object.fromEntries(Object.entries(audiosLocales).filter(([, e]) => e.audio_url));
+        const ocupadas = Math.max(unicasOfflineLocales(locales).length, Number(acceso.offline_count) || 0);
+        const reservadas = activos.filter(t=>!t.online_only).length;
+        disponibles = Math.max(0, LIMITE_FREE - ocupadas - reservadas);
+      }
+      const elegidas = faltantes.slice(0, disponibles);
+      if (!elegidas.length) { toast.warning("Llegaste al límite de descargas offline de tu plan.", 4000); return; }
+      enqueueAlbum("Toda mi música", elegidas.map(t=>({key:t.key,name:t.title,artist:t.artist,cover:t.cover_url,duration_ms:t.duration_ms,video_id:t.video_id,source:t.source,album_id:t.album_id,album_name:t.album_name})));
+      toast.success(elegidas.length < faltantes.length ? `${elegidas.length} canciones en cola; el resto supera el límite de tu plan.` : `${elegidas.length} canciones agregadas a la cola de descarga.`, 4500);
+    } catch { toast.error("No se pudo consultar el límite de descargas. Inténtalo de nuevo.", 3500); }
+    finally { setGuardandoFaltantes(false); }
+  }
+
+  function pistaBiblioteca(t) {
+    return { key:t.key, title:t.title, artist:t.artist, cover_url:t.cover_url, audio_url:t.audio_url||(!t.video_id ? t.preview_url : "")||"", video_id:t.video_id||"", duration_ms:t.duration_ms||null, keys:t.keys||[t.key], source:t.source||"" };
+  }
+  function reproducirBiblioteca(t, conjunto) {
+    const pista = pistaBiblioteca(t);
+    if (!pista.audio_url && !pista.video_id) { toast.info("Descarga esta canción para reproducirla desde aquí.", 3500); return; }
+    if (!enLinea && !t.audio_url) { toast.warning("Necesitas conexión para reproducir esta canción.", 3000); return; }
+    if (!t.audio_url && !t.video_id && t.preview_url) toast.info("Reproduciendo una vista previa. Descárgala para escucharla completa sin internet.", 4000);
+    const lista = conjunto.filter(x=>enLinea || x.audio_url).map(pistaBiblioteca).filter(x=>x.audio_url||x.video_id);
+    contextoPlaylistRef.current = lista;
+    liveRef.current = {...liveRef.current, list:lista, playingKey:pista.key};
+    if (shuffle) regenerarOrdenAleatorio(pista.key);
+    if (playingKey === pista.key && isPlaying) togglePlay(); else startTrack(pista);
+  }
 
   /* "Seguir escuchando" (desde Descubrir): al llegar con una canción
      marcada, la reproducimos de una y limpiamos la marca. */
@@ -2188,7 +2282,6 @@ export default function ProfilePage() {
 
   if(loading) return <div style={{textAlign:"center",padding:60,color:"var(--accent)"}}>Cargando...</div>;
 
-  const filteredFavs = favorites.filter(f=>f.item_type===favType);
   async function openPlaylist(pl){if(selectedPlaylist?.id!==pl.id){setBusquedaPlaylist("");setPlaylistItems([]);}setSelectedPlaylist(pl);const r=await fetch("/api/playlists?id="+encodeURIComponent(pl.id));const d=await r.json();setPlaylistItems(d.items||[]);}
   async function deletePlaylist(id){if(!confirm("Borrar esta playlist?"))return;await fetch("/api/playlists",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({playlist_id:id})});loadPlaylists();if(selectedPlaylist?.id===id)setSelectedPlaylist(null);}
   async function removePlaylistItem(iid){await fetch("/api/playlists",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"remove-item",item_id:iid})});if(selectedPlaylist)openPlaylist(selectedPlaylist);}
@@ -2625,7 +2718,7 @@ export default function ProfilePage() {
               <Ico d={<><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></>} size={14} stroke="currentColor"/> Descargadas ({downloadedMusic.filter(x => x.audio_url).length})
             </button>
             <button onClick={()=>{setTab("favorites");setSelectedPlaylist(null);}} style={{...SM,background:tab==="favorites"?"var(--accent)":"var(--panel)",color:tab==="favorites"?"#fff":"var(--text3)",padding:"8px 16px",display:"flex",alignItems:"center",gap:6}}>
-              <Ico d={<path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/>} size={14} fill="currentColor" stroke="currentColor"/> Favoritos ({favorites.length})
+              <Ico d={<path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/>} size={14} fill="currentColor" stroke="currentColor"/> Toda mi música
             </button>
             <button onClick={()=>{setTab("stats");setSelectedPlaylist(null);}} style={{...SM,background:tab==="stats"?"var(--accent)":"var(--panel)",color:tab==="stats"?"#fff":"var(--text3)",padding:"8px 16px",display:"flex",alignItems:"center",gap:6}}>
               <Ico d={<><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></>} size={14} stroke="currentColor"/> Stats
@@ -2866,79 +2959,33 @@ export default function ProfilePage() {
         </div>
       )}
 
-      {/* TAB: Favoritos */}
-      {tab==="favorites" && (
-        <div>
-          <div style={{display:"flex",gap:6,marginBottom:15}}>
-            {["album","artist","track"].map(t=>(
-              <button key={t} onClick={()=>setFavType(t)} style={{...SM,background:favType===t?"#22c55e":"var(--panel)",color:favType===t?"#fff":"var(--text3)"}}>
-                {t==="album"?"Albumes":t==="artist"?"Artistas":"Canciones"} ({favorites.filter(f=>f.item_type===t).length})
-              </button>
-            ))}
-          </div>
-          {filteredFavs.length===0 ? (
-            <div style={{textAlign:"center",padding:30,color:"var(--text5)"}}>
-              <p>No tenes {favType==="album"?"albumes":favType==="artist"?"artistas":"canciones"} en favoritos</p>
-              <p style={{fontSize:"0.85em",marginTop:8}}><a href="/spotify" style={{color:"var(--accent)",fontWeight:600}}>Buscar musica</a></p>
-            </div>
-          ) : favType==="track" ? (
-            /* Canciones favoritas en LISTA (como Descargadas), con badge
-               OFF verde cuando la canción ya está guardada sin internet. */
-            <div style={{background:"var(--panel2)",border:"1px solid var(--border)",borderRadius:12,overflow:"hidden"}}>
-              {filteredFavs.map(f => {
-                let isDl=false;
-                try{const m=JSON.parse(localStorage.getItem("ml_mp3")||"{}");const ks=[String(f.item_id),(f.artist+" "+f.name).trim(),(f.name+" "+f.artist).trim(),f.name.trim()];for(const k of ks){if(m[k]?.audio_url){isDl=true;break;}}}catch{}
-                return (
-                  <div key={f.id} style={{display:"flex",alignItems:"center",gap:12,padding:"11px 14px",borderBottom:"1px solid var(--border2)"}}>
-                    <div onClick={()=>irAExplorar({album:f.extra_data?.album_id||f.item_id,source:f.source,track:f.name||""})} style={{flexShrink:0,display:"block",cursor:"pointer"}}>
-                      <CoverImg url={f.cover_url} size={46} r={8}/>
-                    </div>
-                    <div onClick={()=>irAExplorar({album:f.extra_data?.album_id||f.item_id,source:f.source,track:f.name||""})} style={{flex:1,minWidth:0,cursor:"pointer"}}>
-                      <div style={{color:"var(--text)",fontSize:"0.9em",fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{f.name}</div>
-                      <div style={{color:"var(--text4)",fontSize:"0.76em",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{f.artist}</div>
-                    </div>
-                    {isDl && (
-                      <span style={{padding:"2px 7px",borderRadius:4,fontSize:"0.6em",fontWeight:800,flexShrink:0,background:"rgba(34,197,94,0.15)",color:"#22c55e",border:"1px solid rgba(34,197,94,0.35)"}}>OFF</span>
-                    )}
-                    <button onClick={()=>toggleFavorite(f.item_type,f.item_id)} style={{background:"none",border:"none",cursor:"pointer",padding:6,display:"flex",flexShrink:0}} title="Quitar de favoritos">
-                      <Ico d={<><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></>} size={13} stroke="#ef4444"/>
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(145px,1fr))",gap:10}}>
-              {filteredFavs.map(f => {
-                let isDl=false;
-                try{const m=JSON.parse(localStorage.getItem("ml_mp3")||"{}");const ks=[String(f.item_id),(f.artist+" "+f.name).trim(),(f.name+" "+f.artist).trim(),f.name.trim()];for(const k of ks){if(m[k]?.video_id||m[k]?.audio_url){isDl=true;break;}}}catch{}
-                return (
-                  <div key={f.id} style={{background:"var(--panel)",borderRadius:10,overflow:"hidden",border:"1px solid var(--border)",position:"relative"}}>
-                    <div onClick={()=>irAExplorar({album:f.extra_data?.album_id||f.item_id,source:f.source})} style={{display:"block",position:"relative",cursor:"pointer"}}>
-                      <CoverImg url={f.cover_url}/>
-                      {/* Insignia dentro de la portada, abajo a la izquierda:
-                          antes caía sobre el nombre y se empalmaba con el texto. */}
-                      {isDl && (
-                        <span style={{position:"absolute",bottom:6,left:6,display:"inline-flex",alignItems:"center",gap:3,background:"rgba(8,10,14,0.82)",color:"#22c55e",padding:"3px 6px",borderRadius:5,fontSize:"0.58em",fontWeight:800,letterSpacing:.3,border:"1px solid rgba(34,197,94,0.45)",backdropFilter:"blur(4px)"}}>
-                          <Ico d={<><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></>} size={9} stroke="#22c55e" sw={2.6}/>
-                          OFF
-                        </span>
-                      )}
-                    </div>
-                    <button onClick={()=>toggleFavorite(f.item_type,f.item_id)} style={{position:"absolute",top:5,right:5,background:"rgba(0,0,0,0.7)",border:"none",borderRadius:"50%",width:24,height:24,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>
-                      <Ico d={<><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></>} size={12} stroke="#ef4444"/>
-                    </button>
-                    <div style={{padding:"7px 9px"}}>
-                      <div style={{color:"var(--text2)",fontSize:"0.78em",fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{f.name}</div>
-                      <div style={{color:"var(--text4)",fontSize:"0.68em"}}>{f.artist}</div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
+      {/* Biblioteca: corazones y descargas, sin cambiar los favoritos reales. */}
+      {tab==="favorites" && (()=>{
+        const listaGrupos = favType === "album" ? gruposMusica.albumes : gruposMusica.artistas;
+        const grupo = grupoMusica && grupoMusica.tipo === favType ? listaGrupos.find(x=>x.key===grupoMusica.key) : null;
+        const cancionesVisibles = grupo ? grupo.canciones : biblioteca;
+        const faltantes = faltantesBiblioteca.length;
+        const preparando = biblioteca.filter(t=>!t.audio_url).length - faltantes;
+        const iconoCorazon = <path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/>;
+        const filas = cancionesVisibles.map((t, indice)=>{
+          const fav = t.favoritos?.[0];
+          const sonando = playingKey === t.key || (t.keys||[]).includes(String(playingKey));
+          const enCola = queue.some(q=>String(q.key)===String(t.key) && (q.status==="pending" || q.status==="downloading"));
+          return <div key={`${t.key}-${indice}`} style={{display:"flex",alignItems:"center",gap:10,padding:"10px 12px",borderBottom:"1px solid var(--border2)",background:sonando?"rgba(34,197,94,0.10)":"transparent"}}>
+            <button onClick={()=>reproducirBiblioteca(t,cancionesVisibles)} aria-label={`Reproducir ${t.title}`} style={{position:"relative",flexShrink:0,padding:0,border:0,background:"none",cursor:"pointer"}}><CoverImg url={t.cover_url} size={44} r={7}/><span style={{position:"absolute",inset:0,display:"flex",alignItems:"center",justifyContent:"center",background:"rgba(0,0,0,.35)",borderRadius:7}}>{sonando&&isPlaying?<IcoPause size={16}/>:<IcoPlay size={16}/>}</span></button>
+            <div onClick={()=>reproducirBiblioteca(t,cancionesVisibles)} style={{flex:1,minWidth:0,cursor:"pointer"}}><div style={{color:sonando?"#22c55e":"var(--text)",fontSize:"0.88em",fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{t.title}</div><div style={{color:"var(--text4)",fontSize:"0.75em",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{t.artist||"Artista desconocido"}</div></div>
+            {t.audio_url ? <span style={{color:"#22c55e",fontSize:"0.62em",fontWeight:800}}>OFF</span> : enCola ? <span style={{color:"var(--accent)",fontSize:"0.62em",fontWeight:800}}>EN COLA</span> : null}
+            <button onClick={()=>fav ? toggleFavorite("track",fav.item_id) : toggleFavorite("track",t.key,t.title,t.artist,t.cover_url,t.source,{album_id:t.album_id||"",album_name:t.album_name||"",preview_url:t.preview_url||"",duration_ms:t.duration_ms||0})} title={fav?"Quitar corazón":"Marcar con corazón"} aria-label={fav?"Quitar corazón":"Marcar con corazón"} style={{background:"none",border:"none",cursor:"pointer",padding:6,display:"flex",color:fav?"#22c55e":"var(--text5)"}}><Ico d={iconoCorazon} size={17} stroke="currentColor" fill={fav?"currentColor":"none"}/></button>
+          </div>;
+        });
+        return <div>
+          <p style={{color:"var(--text4)",fontSize:"0.76em",marginBottom:10}}>Tus corazones y las descargas de este dispositivo, juntos sin cambiar tus favoritos.</p>
+          <button onClick={descargarFaltantesBiblioteca} disabled={guardandoFaltantes || !faltantes} style={{display:"inline-flex",alignItems:"center",gap:7,padding:"10px 14px",borderRadius:10,border:"none",background:faltantes?"#22c55e":"var(--panel2)",color:faltantes?"#fff":"var(--text4)",fontWeight:800,fontSize:"0.8em",cursor:faltantes?"pointer":"default",marginBottom:14}}><Ico d={<><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></>} size={15} stroke="currentColor"/>{guardandoFaltantes?"Preparando...":faltantes?`Descargar las que faltan (${faltantes})`:preparando?`${preparando} en cola de descarga`:"Todas disponibles sin conexión"}</button>
+          <div style={{display:"flex",gap:6,marginBottom:15,flexWrap:"wrap"}}>{[["album","Álbumes",gruposMusica.albumes.length],["artist","Artistas",gruposMusica.artistas.length],["track","Canciones",biblioteca.length]].map(([t,label,n])=><button key={t} onClick={()=>{setFavType(t);setGrupoMusica(null);}} style={{...SM,background:favType===t?"#22c55e":"var(--panel)",color:favType===t?"#fff":"var(--text3)"}}>{label} ({n})</button>)}</div>
+          {grupo && <div style={{marginBottom:12}}><button onClick={()=>setGrupoMusica(null)} style={{...SM,background:"var(--panel2)",color:"var(--text2)",display:"flex",alignItems:"center",gap:5,marginBottom:10}}><Ico d={<polyline points="15 18 9 12 15 6"/>} size={14}/> Volver</button><div style={{display:"flex",alignItems:"center",gap:12,background:"var(--panel)",padding:12,borderRadius:10}}><CoverImg url={grupo.cover_url} size={54} r={8}/><div style={{minWidth:0}}><div style={{color:"var(--text)",fontWeight:800}}>{grupo.name}</div><div style={{color:"var(--text4)",fontSize:"0.75em"}}>{grupo.artist ? grupo.artist+" · " : ""}{grupo.canciones.length} canciones tuyas</div></div>{grupo.favorito && <button onClick={()=>{if(favType!=="album" || window.confirm("¿Quitar este álbum de favoritos? También se quitarán los corazones de sus canciones; las descargas no se borran.")) toggleFavorite(grupo.favorito.item_type,grupo.favorito.item_id);}} aria-label="Quitar de favoritos" title="Quitar de favoritos" style={{marginLeft:"auto",border:0,background:"none",cursor:"pointer",color:"#22c55e",padding:8}}><Ico d={iconoCorazon} size={18} stroke="currentColor" fill="currentColor"/></button>}</div></div>}
+          {(favType==="track"||grupo) ? (cancionesVisibles.length ? <div style={{background:"var(--panel2)",border:"1px solid var(--border)",borderRadius:12,overflow:"hidden"}}>{filas}</div> : <p style={{textAlign:"center",padding:25,color:"var(--text5)"}}>Todavía no hay canciones tuyas aquí.</p>) : listaGrupos.length ? <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(145px,1fr))",gap:10}}>{listaGrupos.map(g=><button key={g.key} onClick={()=>setGrupoMusica({tipo:favType,key:g.key})} style={{background:"var(--panel)",borderRadius:10,overflow:"hidden",border:"1px solid var(--border)",textAlign:"left",padding:0,cursor:"pointer",color:"var(--text)"}}><CoverImg url={g.cover_url}/><div style={{padding:"8px 9px"}}><div style={{fontSize:"0.78em",fontWeight:700,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{g.name}</div><div style={{color:"var(--text4)",fontSize:"0.68em"}}>{g.artist ? g.artist+" · " : ""}{g.canciones.length} canciones tuyas</div></div></button>)}</div> : <p style={{textAlign:"center",padding:25,color:"var(--text5)"}}>Todavía no tienes música en esta sección.</p>}
+        </div>;
+      })()}
 
       {/* TAB: Playlists */}
       {tab==="playlists" && !selectedPlaylist && (
