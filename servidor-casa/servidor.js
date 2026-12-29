@@ -871,39 +871,37 @@ const servidor = http.createServer(async (req, res) => {
       });
     };
 
-    const ver = exacto ? null : verificadaDe(query);
-    if (ver && ver.videoId && !excluir.includes(ver.videoId)) {
-      const pth = buscarExistente(ver.id || idSeguro(ver.videoId)) || buscarExistente(idSeguro(ver.videoId)) || buscarExistente(idSeguro(query));
-      if (pth) {
-        enlazarAlias(pth, query);
-        const real = leerIdentidad(pth);
-        return responderListo(pth, path.basename(pth, path.extname(pth)), real, Boolean(real));
+    // El límite de espera cubre también la búsqueda de caché. Antes la
+    // consulta a YT Music ocurría fuera del límite y podía hacer que el
+    // túnel o la app cancelaran antes de que llegara el 202.
+    const tarea = (async () => {
+      const ver = exacto ? null : verificadaDe(query);
+      if (ver && ver.videoId && !excluir.includes(ver.videoId)) {
+        const pth = buscarExistente(ver.id || idSeguro(ver.videoId)) || buscarExistente(idSeguro(ver.videoId)) || buscarExistente(idSeguro(query));
+        if (pth) {
+          enlazarAlias(pth, query);
+          const real = leerIdentidad(pth);
+          return { archivo: pth, id: path.basename(pth, path.extname(pth)), video_id: real, identidad_confirmada: Boolean(real) };
+        }
       }
-    }
 
-    // Busca por id, por nombre de canción y por ids de YT Music:
-    // si Aura Libre ya la bajó, reutilizamos ESA copia (no un nightcore).
-    const ya = exacto ? null : await buscarEnDisco(videoId, query, dur, new Set(excluir));
-    if (ya) {
-      enlazarAlias(ya.archivo, query);
-      const real = leerIdentidad(ya.archivo);
-      return responderListo(ya.archivo, ya.id, real, Boolean(real));
-    }
+      const ya = exacto ? null : await buscarEnDisco(videoId, query, dur, new Set(excluir));
+      if (ya) {
+        enlazarAlias(ya.archivo, query);
+        const real = leerIdentidad(ya.archivo);
+        return { archivo: ya.archivo, id: ya.id, video_id: real, identidad_confirmada: Boolean(real) };
+      }
 
-    // ¿Falló hace poco? Devolvemos el motivo sin reintentar.
-    // 3 minutos: suficiente para no martillar a YouTube, pero corto
-    // para que "borrar y volver a descargar" no quede trabado.
-    const fallo = fallosRecientes.get(id);
-    if (fallo && Date.now() - fallo.ts < 3 * 60 * 1000) {
-      return json(res, 502, { error: "no se pudo bajar", detalle: fallo.detalle });
-    }
-    fallosRecientes.delete(id);
-
-    // Lanzamos la descarga (o nos sumamos a la que ya está en curso).
-    const tarea = obtenerAudio({ videoId, query, dur, excluir, exacto });
-    tarea.catch((e) => {
-      fallosRecientes.set(id, { ts: Date.now(), detalle: String(e.message || e).slice(0, 300) });
-    });
+      const fallo = fallosRecientes.get(id);
+      if (fallo && Date.now() - fallo.ts < 3 * 60 * 1000) throw new Error(fallo.detalle);
+      fallosRecientes.delete(id);
+      try {
+        return await obtenerAudio({ videoId, query, dur, excluir, exacto });
+      } catch (e) {
+        fallosRecientes.set(id, { ts: Date.now(), detalle: String(e.message || e).slice(0, 300) });
+        throw e;
+      }
+    })();
 
     const resultado = await Promise.race([
       tarea.then((r) => ({ r }), (e) => ({ e })),
